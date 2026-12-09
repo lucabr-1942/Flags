@@ -49,7 +49,7 @@
 
     <div class="footer-links">
       <button class="link" id="openBrowse" type="button">All flags</button>
-      <button class="link" id="openSettings" type="button">Backup</button>
+      <button class="link" id="openSettings" type="button">Settings</button>
     </div>
   </section>
 
@@ -113,6 +113,18 @@
       <div id="cardSayRows"></div>
     </div>
 
+    <div class="block facts" id="cardFactsBlock">
+      <h3>Did you know?</h3>
+      <div id="factText"></div>
+      <p class="fact-msg" id="factMsg"></p>
+      <button class="btn btn-main" id="factStart" type="button">Tell me a fact</button>
+      <div class="fact-btns" id="factBtns" hidden>
+        <button class="btn btn-main" id="factMore" type="button">Tell me more</button>
+        <button class="btn btn-soft" id="factNew" type="button">New fact</button>
+      </div>
+      <p class="fact-note">Facts come from Google’s AI. They’re usually right, but can occasionally be wrong.</p>
+    </div>
+
     <div class="block mixup" id="cardMixup" hidden></div>
 
     <div class="block trick" id="cardTrickBlock">
@@ -168,7 +180,23 @@
   <!-- Settings / backup -->
   <section id="settings" hidden>
     <div class="topbar"><button class="back" id="settingsBack" type="button">‹ Home</button></div>
-    <h1>Backup</h1>
+    <h1>Settings</h1>
+
+    <h2>Facts</h2>
+    <p class="muted">The facts on each flag card are written by Google’s Gemini AI. It needs a free key from Google, which you set up once.</p>
+    <ol class="steps">
+      <li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and sign in with a Google account.</li>
+      <li>Tap <strong>Create API key</strong>, then copy the key.</li>
+      <li>Paste it below and tap <strong>Save</strong>.</li>
+    </ol>
+    <input class="search" id="keyInput" type="text" placeholder="Paste key here" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="row-btns">
+      <button class="btn btn-main" id="keySave" type="button">Save</button>
+      <button class="btn btn-soft" id="keyTest" type="button">Test</button>
+    </div>
+    <p class="small" id="keyMsg"></p>
+
+    <h2>Backup</h2>
     <p class="muted">Your progress is saved on this phone. To keep a copy, tap Copy backup and paste it somewhere safe, like a note or an email to yourself.</p>
     <button class="btn btn-main" id="copyBackup" type="button">Copy backup</button>
     <h2>Restore</h2>

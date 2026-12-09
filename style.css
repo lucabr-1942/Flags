@@ -30,6 +30,7 @@ p { margin: 0 0 10px; }
 button { font: inherit; color: inherit; border: none; background: none; cursor: pointer; padding: 0; }
 .btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 64px; border-radius: var(--radius); font-size: 20px; font-weight: 600; }
 .btn-main { background: var(--accent); color: #fff; }
+.btn:disabled { opacity: .45; cursor: default; }
 .btn-soft { background: var(--soft); color: var(--ink); font-weight: 500; }
 .btn-line { border: 2px solid var(--line); background: var(--bg); font-weight: 500; }
 .row-btns { display: flex; gap: 10px; margin-top: 12px; }
@@ -156,6 +157,18 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 .say-native { font-size: 19px; font-weight: 500; color: var(--muted); margin-left: 6px; }
 .say-sound { font-size: 19px; font-weight: 600; color: var(--accent); margin-top: 2px; }
 .say-novoice { font-size: 14px; color: var(--muted); margin-top: 2px; }
+
+/* Facts */
+.block.facts { background: #fff8e8; }
+.fact-p { font-size: 19px; line-height: 1.5; margin: 0 0 12px; }
+.fact-p.more { border-left: 4px solid var(--accent); padding-left: 12px; }
+.fact-msg { font-size: 17px; color: var(--muted); margin: 0 0 10px; }
+.fact-msg:empty { display: none; }
+.fact-btns { display: flex; flex-direction: column; gap: 10px; }
+.fact-note { font-size: 14px; color: var(--muted); margin: 12px 0 0; }
+.steps { padding-left: 24px; margin: 0 0 14px; font-size: 18px; }
+.steps li { margin-bottom: 6px; }
+.steps a { color: var(--accent); font-weight: 600; }
 
 /* Browse */
 .search { width: 100%; height: 60px; border-radius: var(--radius); border: 2px solid var(--line); padding: 0 16px; font: inherit; font-size: 19px; margin-bottom: 12px; }

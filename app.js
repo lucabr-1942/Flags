@@ -894,6 +894,196 @@ function renderSay(f) {
   }
 }
 
+/* ---------- Facts, written live by Google's Gemini ---------- */
+
+const KEY_STORE = 'flagsapp.geminiKey';
+const MODEL_STORE = 'flagsapp.geminiModel';
+// Tried in order until one works; the one that works is remembered.
+const MODELS = ['gemini-flash-latest', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
+const MAX_MORE = 5;
+let F = null;
+
+function geminiKey() { try { return (localStorage.getItem(KEY_STORE) || '').trim(); } catch (e) { return ''; } }
+const failure = (kind, msg) => Object.assign(new Error(msg || kind), { kind });
+
+async function gemini(contents, signal) {
+  const key = geminiKey();
+  if (!key) throw failure('nokey');
+  if (!navigator.onLine) throw failure('offline');
+  let saved = null;
+  try { saved = localStorage.getItem(MODEL_STORE); } catch (e) { /* ignore */ }
+  const order = saved ? [saved, ...MODELS.filter((m) => m !== saved)] : MODELS;
+  let last = failure('other');
+  for (const model of order) {
+    let res;
+    try {
+      res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({ contents, generationConfig: { temperature: 1, maxOutputTokens: 1024 } })
+      });
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      throw failure('offline');
+    }
+    if (res.ok) {
+      const data = await res.json();
+      const parts = ((((data.candidates || [])[0] || {}).content || {}).parts) || [];
+      const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join('').trim();
+      if (text) { try { localStorage.setItem(MODEL_STORE, model); } catch (e) { /* ignore */ } return tidy(text); }
+      last = failure('other');
+      continue;
+    }
+    let msg = '';
+    try { msg = ((await res.json()).error || {}).message || ''; } catch (e) { /* ignore */ }
+    if ((res.status === 400 && /api key/i.test(msg)) || res.status === 401 || res.status === 403) throw failure('badkey', msg);
+    last = failure(res.status === 429 ? 'limit' : 'other', msg);
+    // A model that's gone (404), busy (5xx) or over its free limit (429): try the next one.
+  }
+  throw last;
+}
+function tidy(t) { return t.replace(/\*+/g, '').replace(/^#+\s*/gm, '').replace(/\n{2,}/g, '\n').trim(); }
+
+function factPrompt(f) {
+  const kind = f.t === 'c' ? 'the country' : f.t === 'h' ? 'the UK nation' : f.t === 't' ? 'the territory' : 'the place';
+  const seen = (S.facts && S.facts[f.c]) || [];
+  let p = 'You are writing for a flag-learning app used by an adult in Australia. Give one surprising, true and well-established fact about ' + kind + ' ' + f.n + '. ' +
+    'Pick something memorable, such as food, wildlife, traditions, history, geography, records, sport, language, inventions or everyday life. ' +
+    'Two sentences, under 45 words, in plain everyday English with Australian spelling. Start straight with the fact, with no heading or "Did you know". ' +
+    'Leave out anything you are not sure is true.';
+  if (seen.length) p += ' These facts were already given, so choose a different topic and do not repeat them: ' + seen.map((s) => '"' + s + '"').join('; ') + '.';
+  return p;
+}
+const MORE_PROMPT = 'Tell me more about that fact. Go one level deeper with new details, such as why or how it came about, or a related surprising detail. ' +
+  'Two or three sentences, under 60 words, plain everyday English. Do not repeat anything already said.';
+
+function rememberFact(code, text) {
+  S.facts = S.facts || {};
+  const list = S.facts[code] || [];
+  list.push(text.split(/(?<=[.!?])\s/)[0].slice(0, 140));
+  S.facts[code] = list.slice(-20);
+  save();
+}
+
+function renderFacts(code) {
+  if (F && F.ctrl) F.ctrl.abort();
+  F = { code, history: [], more: 0, ctrl: null, busy: false };
+  $('factText').innerHTML = '';
+  $('factMsg').textContent = '';
+  setFactButtons('start');
+}
+
+function setFactButtons(state) {
+  const start = $('factStart'), btns = $('factBtns'), more = $('factMore'), nu = $('factNew');
+  start.hidden = state !== 'start';
+  btns.hidden = state === 'start';
+  start.textContent = geminiKey() ? 'Tell me a fact' : 'Set up facts';
+  const busy = state === 'loading';
+  start.disabled = busy; more.disabled = busy || F.more >= MAX_MORE; nu.disabled = busy;
+  more.textContent = F.more >= MAX_MORE ? 'Deep dive done' : 'Tell me more' + (F.more ? ' (' + F.more + ' of ' + MAX_MORE + ')' : '');
+  if (busy) { $('factMsg').textContent = 'Thinking…'; }
+}
+
+function addFactPara(text, isMore) {
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const p = document.createElement('p');
+    p.className = 'fact-p' + (isMore ? ' more' : '');
+    p.textContent = line.trim();
+    $('factText').append(p);
+  }
+}
+
+const FACT_ERRORS = {
+  nokey: 'Facts need a free Google key. Tap Set up facts.',
+  badkey: 'That Google key didn’t work. Check it in Settings.',
+  limit: 'Google’s free limit has been reached for now. Try again in a minute.',
+  offline: 'Facts need internet. Check Wi-Fi or mobile data.',
+  other: 'Couldn’t get a fact just then. Try again.'
+};
+
+async function askFact(isMore) {
+  if (F.busy) return;
+  F.busy = true;
+  const code = F.code;
+  setFactButtons('loading');
+  F.ctrl = new AbortController();
+  try {
+    const text = await gemini(F.history, F.ctrl.signal);
+    if (!F || F.code !== code) return;
+    F.history.push({ role: 'model', parts: [{ text }] });
+    $('factMsg').textContent = '';
+    addFactPara(text, isMore);
+    if (!isMore) rememberFact(code, text);
+    F.busy = false;
+    setFactButtons('ready');
+  } catch (e) {
+    if (e.name === 'AbortError' || !F || F.code !== code) return;
+    F.history.pop();
+    if (isMore) F.more--;
+    F.busy = false;
+    $('factMsg').textContent = FACT_ERRORS[e.kind] || FACT_ERRORS.other;
+    setFactButtons(F.history.length ? 'ready' : 'start');
+    $('factMsg').textContent = FACT_ERRORS[e.kind] || FACT_ERRORS.other;
+  }
+}
+
+function newFact() {
+  if (!geminiKey()) { openSettings(true); return; }
+  if (F.busy) return;
+  F.history = [{ role: 'user', parts: [{ text: factPrompt(BY[F.code]) }] }];
+  F.more = 0;
+  $('factText').innerHTML = '';
+  askFact(false);
+}
+function moreFact() {
+  if (F.busy || F.more >= MAX_MORE || !F.history.length) return;
+  F.history.push({ role: 'user', parts: [{ text: MORE_PROMPT }] });
+  F.more++;
+  askFact(true);
+}
+
+/* Settings */
+
+let settingsReturn = null;
+function openSettings(fromCard) {
+  settingsReturn = fromCard && F ? { code: F.code, from: cardFrom } : null;
+  $('settingsBack').textContent = settingsReturn ? '‹ Back to ' + BY[settingsReturn.code].n : '‹ Home';
+  $('restoreMsg').textContent = ''; $('restoreInput').value = '';
+  const k = geminiKey();
+  $('keyInput').value = '';
+  $('keyInput').placeholder = k ? 'Key saved (ends in ' + k.slice(-4) + ')' : 'Paste key here';
+  $('keyMsg').textContent = '';
+  show('settings');
+}
+function leaveSettings() {
+  if (settingsReturn) { const r = settingsReturn; settingsReturn = null; showCard(r.code, { from: r.from }); }
+  else renderHome();
+}
+function keyMessage(text, ok) { const m = $('keyMsg'); m.textContent = text; m.style.color = ok ? 'var(--ok)' : 'var(--bad)'; }
+function saveKey() {
+  const v = $('keyInput').value.trim();
+  if (!v) { keyMessage('Paste the key first.', false); return false; }
+  try { localStorage.setItem(KEY_STORE, v); localStorage.removeItem(MODEL_STORE); } catch (e) { keyMessage('Couldn’t save the key on this phone.', false); return false; }
+  $('keyInput').value = '';
+  $('keyInput').placeholder = 'Key saved (ends in ' + v.slice(-4) + ')';
+  keyMessage('Key saved. Tap Test to check it works.', true);
+  return true;
+}
+async function testKey() {
+  if ($('keyInput').value.trim() && !saveKey()) return;
+  if (!geminiKey()) { keyMessage('Paste the key first.', false); return; }
+  keyMessage('Testing…', true);
+  $('keyMsg').style.color = 'var(--muted)';
+  try {
+    await gemini([{ role: 'user', parts: [{ text: 'Reply with the single word OK.' }] }]);
+    keyMessage('It works! Facts are ready on every flag card.', true);
+  } catch (e) {
+    keyMessage(FACT_ERRORS[e.kind] || FACT_ERRORS.other, false);
+  }
+}
+
 /* ---------- Answer card ---------- */
 
 let cardFrom = null;
@@ -917,6 +1107,7 @@ function showCard(code, opts) {
   const st = status(code);
   $('cardStatus').textContent = st === 'known' ? 'Known' : st === 'learn' ? 'Learning' : 'New';
   renderSay(f);
+  renderFacts(code);
 
   // Mix-up: the flag she said, next to the right one.
   const mix = $('cardMixup');
@@ -969,6 +1160,7 @@ function listJoin(a) {
 
 function leaveCard() {
   if (TTS) TTS.cancel();
+  if (F && F.ctrl) F.ctrl.abort();
   if (cardFrom === 'quiz') nextQuestion();
   else if (cardFrom === 'peek') show('quiz');
   else openBrowse(true);
@@ -1082,8 +1274,13 @@ function wire() {
   $('openBrowse').addEventListener('click', () => openBrowse(false));
   $('browseBack').addEventListener('click', renderHome);
   $('browseSearch').addEventListener('input', renderBrowse);
-  $('openSettings').addEventListener('click', () => { $('restoreMsg').textContent = ''; $('restoreInput').value = ''; show('settings'); });
-  $('settingsBack').addEventListener('click', renderHome);
+  $('openSettings').addEventListener('click', () => openSettings(false));
+  $('settingsBack').addEventListener('click', leaveSettings);
+  $('keySave').addEventListener('click', saveKey);
+  $('keyTest').addEventListener('click', testKey);
+  $('factStart').addEventListener('click', newFact);
+  $('factNew').addEventListener('click', newFact);
+  $('factMore').addEventListener('click', moreFact);
   $('copyBackup').addEventListener('click', copyBackup);
   $('restoreBtn').addEventListener('click', restoreBackup);
   $('resetBtn').addEventListener('click', resetAll);
