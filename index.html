@@ -86,10 +86,20 @@
     return s.toLowerCase().replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim();
   }
 
-  document.getElementById('next').addEventListener('click', () => {
+  let advanceTimer = null;
+
+  function nextFlag() {
+    clearTimeout(advanceTimer);
     index = (index + 1) % FLAGS.length;
     showFlag();
-  });
+  }
+
+  function advanceSoon(ms) {
+    clearTimeout(advanceTimer);
+    advanceTimer = setTimeout(nextFlag, ms);
+  }
+
+  document.getElementById('next').addEventListener('click', nextFlag);
 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   let rec = null;
@@ -125,8 +135,10 @@
       const right = alts.some(a => f.also.some(name => a === name || a.split(' ').includes(name) || a.includes(name)));
       if (right) {
         setResult('Correct, it’s ' + f.name + '!', 'ok', alts[0]);
+        advanceSoon(1200);
       } else {
-        setResult('Not quite. Try again.', 'bad', alts.join(' / '));
+        setResult('Not quite. It’s ' + f.name + '.', 'bad', alts.join(' / '));
+        advanceSoon(2500);
       }
     };
 
