@@ -341,23 +341,115 @@ async function svgText(code) {
 }
 const asDataUri = (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 
+// Spot the fake: every fake is drawn and compared with the real flag pixel by pixel,
+// so a fake that looks the same as the real one (or the other fake) is never used.
+const DW = 480, DH = 360;
+const MIN_CHANGE = 0.04;
+
+function loadImg(src) {
+  return new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = src; });
+}
+async function rasterise(src) {
+  const img = await loadImg(src);
+  const c = document.createElement('canvas'); c.width = DW; c.height = DH;
+  const x = c.getContext('2d');
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, DW, DH);
+  x.drawImage(img, 0, 0, DW, DH);
+  return x.getImageData(0, 0, DW, DH);
+}
+function pixelDiff(a, b) {
+  const mask = new Uint8Array(DW * DH);
+  let n = 0;
+  for (let i = 0, p = 0; i < a.data.length; i += 4, p++) {
+    const d = Math.max(Math.abs(a.data[i] - b.data[i]), Math.abs(a.data[i + 1] - b.data[i + 1]), Math.abs(a.data[i + 2] - b.data[i + 2]));
+    if (d > 40) { mask[p] = 1; n++; }
+  }
+  return { frac: n / (DW * DH), mask };
+}
+
+function colourName(hex) {
+  const [r, g, b] = hexToRgb(hex).map((v) => v / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (d < 0.1) return l > 0.85 ? 'white' : l < 0.2 ? 'black' : 'grey';
+  if (l < 0.1) return 'black';
+  if (l > 0.94) return 'white';
+  let h = max === r ? ((g - b) / d + (g < b ? 6 : 0)) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h *= 60;
+  if (h < 12 || h >= 340) return l < 0.3 ? 'maroon' : l > 0.75 ? 'pink' : 'red';
+  if (h < 40) return l < 0.33 ? 'brown' : 'orange';
+  if (h < 68) return 'yellow';
+  if (h < 172) return l < 0.22 ? 'dark green' : 'green';
+  if (h < 200) return 'turquoise';
+  if (h < 255) return l > 0.62 ? 'light blue' : l < 0.28 ? 'dark blue' : 'blue';
+  if (h < 300) return 'purple';
+  return 'pink';
+}
+function swapText(a, b) {
+  const na = colourName(a), nb = colourName(b);
+  return na === nb ? 'Two shades of ' + na + ' are swapped' : 'The ' + na + ' and ' + nb + ' are swapped';
+}
+function turnText(a, b) {
+  const na = colourName(a), nb = colourName(b);
+  return na === nb ? 'The ' + na + ' is a different shade' : 'The ' + na + ' is changed to ' + nb;
+}
+
 async function makeFakes(code) {
   const svg = await svgText(code);
   const found = new Set();
   svg.replace(TOKEN, (all, pre, tok) => { const h = toHex(tok); if (h) found.add(h); return all; });
   const cols = [...found];
-  const pairs = [];
-  for (let i = 0; i < cols.length; i++) for (let j = i + 1; j < cols.length; j++) if (colourGap(cols[i], cols[j]) > 90) pairs.push([cols[i], cols[j]]);
-  shuffle(pairs);
+  const candidates = [];
+  for (let i = 0; i < cols.length; i++) for (let j = i + 1; j < cols.length; j++) {
+    if (colourGap(cols[i], cols[j]) > 90) candidates.push({ map: { [cols[i]]: cols[j], [cols[j]]: cols[i] }, desc: swapText(cols[i], cols[j]) });
+  }
+  for (const c of cols) {
+    const t = hueTurn(c, 150);
+    if (t && colourGap(c, t) > 90) candidates.push({ map: { [c]: t }, desc: turnText(c, t) });
+  }
+  shuffle(candidates);
+
+  const realSrc = asDataUri(svg);
+  const realPx = await rasterise(realSrc);
   const fakes = [];
-  for (const [a, b] of pairs.slice(0, 2)) fakes.push(recolour(svg, { [a]: b, [b]: a }));
-  for (const c of shuffle(cols.slice())) {
-    if (fakes.length >= 2) break;
-    const turned = hueTurn(c, 150);
-    if (turned) fakes.push(recolour(svg, { [c]: turned }));
+  for (const cand of candidates.slice(0, 12)) {
+    if (fakes.length === 2) break;
+    const src = asDataUri(recolour(svg, cand.map));
+    const px = await rasterise(src);
+    const vsReal = pixelDiff(realPx, px);
+    if (vsReal.frac < MIN_CHANGE) continue;
+    if (fakes.some((f) => pixelDiff(f.px, px).frac < MIN_CHANGE)) continue;
+    fakes.push({ src, px, mask: vsReal.mask, desc: cand.desc });
   }
   if (fakes.length < 2) return null;
-  return { real: asDataUri(svg), fakes: fakes.slice(0, 2).map(asDataUri) };
+  return { real: realSrc, fakes };
+}
+
+// The fake exactly as she saw it, with a pink ring drawn just outside every part that was changed.
+function highlightFake(fake) {
+  const c = document.createElement('canvas'); c.width = DW; c.height = DH;
+  const x = c.getContext('2d');
+  const out = x.createImageData(DW, DH);
+  const src = fake.px.data, m = fake.mask, o = out.data;
+  const R = 5;
+  const nearChange = (p) => {
+    const px = p % DW, py = (p / DW) | 0;
+    for (let dy = -R; dy <= R; dy++) {
+      const ny = py + dy;
+      if (ny < 0 || ny >= DH) continue;
+      for (let dx = -R; dx <= R; dx++) {
+        const nx = px + dx;
+        if (nx >= 0 && nx < DW && m[ny * DW + nx]) return true;
+      }
+    }
+    return false;
+  };
+  for (let p = 0, i = 0; p < m.length; p++, i += 4) {
+    if (!m[p] && nearChange(p)) { o[i] = 255; o[i + 1] = 0; o[i + 2] = 160; }
+    else { o[i] = src[i]; o[i + 1] = src[i + 1]; o[i + 2] = src[i + 2]; }
+    o[i + 3] = 255;
+  }
+  x.putImageData(out, 0, 0);
+  return c.toDataURL('image/png');
 }
 
 /* ---------- Quiz ---------- */
@@ -640,36 +732,53 @@ async function showFake(code) {
   clearFeedback($('fakeFeedback'));
   clearFlash();
   $('fakeNext').hidden = true;
-  const opts = shuffle([{ src: set.real, real: true }, ...set.fakes.map((s) => ({ src: s, real: false }))]);
+  const opts = shuffle([{ src: set.real, real: true }, ...set.fakes.map((f) => ({ src: f.src, real: false, fake: f }))]);
   const box = $('fakeChoices');
   box.innerHTML = '';
-  const buttons = [];
+  const els = [];
   for (const o of opts) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'fakebtn';
     const img = document.createElement('img'); img.src = o.src; img.alt = '';
-    b.append(img);
+    const cap = document.createElement('div'); cap.className = 'fake-cap'; cap.hidden = true;
+    b.append(img, cap);
     b.addEventListener('click', () => {
       if (Q.busy) return;
       Q.busy = true;
-      if (o.real) {
-        b.classList.add('right');
-        addPoints(5); save();
-        feedback('Yes! That’s the real one', 'ok', 5, $('fakeFeedback'));
-        setTimeout(nextQuestion, 1200);
-      } else {
-        b.classList.add('wrong');
-        buttons.forEach((x, i) => { if (opts[i].real) x.classList.add('right'); });
-        feedback('The real one has the green border', 'bad', 0, $('fakeFeedback'));
-        $('fakeNext').hidden = false;
-      }
+      revealFakes(opts, els, o);
+      if (o.real) { addPoints(5); save(); feedback('Yes! That’s the real ' + BY[code].n, 'ok', 5, $('fakeFeedback')); }
+      else feedback('That one’s a fake', 'bad', 0, $('fakeFeedback'));
+      $('fakeNext').hidden = false;
     });
-    buttons.push(b);
+    els.push({ b, img, cap });
     box.append(b);
   }
   quizHeader();
   show('quiz');
+}
+
+// After an answer: label every flag, and show what was changed on each fake.
+function revealFakes(opts, els, picked) {
+  opts.forEach((o, i) => {
+    const { b, img, cap } = els[i];
+    b.disabled = true;
+    cap.hidden = false;
+    cap.innerHTML = '';
+    const title = document.createElement('div'); title.className = 'fake-title';
+    const what = document.createElement('div'); what.className = 'fake-what';
+    if (o.real) {
+      b.classList.add('right');
+      title.textContent = '✓ The real ' + BY[Q.current].n + (o === picked ? ' (your pick)' : '');
+      what.textContent = 'This is how it really looks.';
+    } else {
+      b.classList.add(o === picked ? 'wrong' : 'fake');
+      img.src = highlightFake(o.fake);
+      title.textContent = '✗ Fake' + (o === picked ? ' (your pick)' : '');
+      what.textContent = o.fake.desc + '. The changed parts are ringed in pink.';
+    }
+    cap.append(title, what);
+  });
 }
 
 /* ---------- Voice ---------- */
