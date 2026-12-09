@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Flags – mic test</title>
+<style>
+  :root { --ink:#1d1d1f; --muted:#6e6e73; --line:#e3e3e8; --ok:#1a7f37; --bad:#c62828; --accent:#2f6fde; --bg:#ffffff; --soft:#f5f5f7; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink:#f2f2f4; --muted:#a1a1a6; --line:#333338; --ok:#4cc26b; --bad:#ff6b6b; --accent:#5b8ff0; --bg:#121214; --soft:#1e1e22; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:480px; margin:0 auto; padding:24px 20px 40px; }
+  h1 { font-size:20px; font-weight:600; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:14px; margin:0 0 24px; line-height:1.5; }
+  .flag { width:100%; aspect-ratio:4/3; border-radius:12px; border:1px solid var(--line); overflow:hidden; background:var(--soft); }
+  .flag img { width:100%; height:100%; object-fit:cover; display:block; }
+  .count { color:var(--muted); font-size:13px; margin:12px 0 20px; text-align:center; }
+  button { font:inherit; border:none; border-radius:14px; cursor:pointer; }
+  #mic { width:100%; min-height:64px; background:var(--accent); color:#fff; font-size:18px; font-weight:600; display:flex; align-items:center; justify-content:center; gap:10px; }
+  #mic.listening { background:var(--bad); }
+  #next { width:100%; min-height:48px; margin-top:10px; background:var(--soft); color:var(--ink); font-size:16px; }
+  .result { min-height:72px; margin-top:20px; padding:14px 16px; border-radius:12px; background:var(--soft); font-size:16px; line-height:1.5; }
+  .result.ok { color:var(--ok); }
+  .result.bad { color:var(--bad); }
+  .heard { color:var(--muted); font-size:13px; margin-top:6px; }
+  .note { color:var(--muted); font-size:13px; line-height:1.5; margin-top:28px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mic test</h1>
+  <p class="sub">Tap the button and say the country out loud. This page only checks that voice answers work on this phone.</p>
+
+  <div class="flag"><img id="flagImg" alt="Flag"></div>
+  <div class="count" id="count"></div>
+
+  <button id="mic" type="button">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+    <span id="micLabel">Tap and say the country</span>
+  </button>
+  <button id="next" type="button">Next flag</button>
+
+  <div class="result" id="result">Waiting for your answer…</div>
+
+  <p class="note">The first time, Chrome will ask to use the microphone. Tap Allow. Voice answers need Wi-Fi or mobile data.</p>
+</main>
+
+<script>
+  const FLAGS = [
+    { file: 'kw', name: 'Kuwait',  also: ['kuwait'] },
+    { file: 'ir', name: 'Iran',    also: ['iran', 'i ran'] },
+    { file: 'gd', name: 'Grenada', also: ['grenada', 'granada'] },
+    { file: 'td', name: 'Chad',    also: ['chad'] },
+    { file: 'ro', name: 'Romania', also: ['romania'] }
+  ];
+
+  let index = 0;
+  const img = document.getElementById('flagImg');
+  const count = document.getElementById('count');
+  const micBtn = document.getElementById('mic');
+  const micLabel = document.getElementById('micLabel');
+  const result = document.getElementById('result');
+
+  function showFlag() {
+    const f = FLAGS[index];
+    img.src = 'flags/' + f.file + '.svg';
+    count.textContent = 'Flag ' + (index + 1) + ' of ' + FLAGS.length;
+    setResult('Waiting for your answer…', '');
+  }
+
+  function setResult(text, kind, heard) {
+    result.className = 'result' + (kind ? ' ' + kind : '');
+    result.textContent = text;
+    if (heard) {
+      const h = document.createElement('div');
+      h.className = 'heard';
+      h.textContent = 'Heard: ' + heard;
+      result.appendChild(h);
+    }
+  }
+
+  function clean(s) {
+    return s.toLowerCase().replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim();
+  }
+
+  document.getElementById('next').addEventListener('click', () => {
+    index = (index + 1) % FLAGS.length;
+    showFlag();
+  });
+
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null;
+  let listening = false;
+
+  if (!Recognition) {
+    micBtn.disabled = true;
+    micLabel.textContent = 'Voice not supported here';
+    setResult('This browser can’t do voice answers. Open the page in Chrome.', 'bad');
+  } else {
+    rec = new Recognition();
+    rec.lang = 'en-AU';
+    rec.interimResults = false;
+    rec.maxAlternatives = 5;
+    rec.continuous = false;
+
+    rec.onstart = () => {
+      listening = true;
+      micBtn.classList.add('listening');
+      micLabel.textContent = 'Listening… tap to stop';
+      setResult('Listening…', '');
+    };
+
+    rec.onend = () => {
+      listening = false;
+      micBtn.classList.remove('listening');
+      micLabel.textContent = 'Tap and say the country';
+    };
+
+    rec.onresult = (e) => {
+      const alts = Array.from(e.results[0]).map(a => clean(a.transcript));
+      const f = FLAGS[index];
+      const right = alts.some(a => f.also.some(name => a === name || a.split(' ').includes(name) || a.includes(name)));
+      if (right) {
+        setResult('Correct, it’s ' + f.name + '!', 'ok', alts[0]);
+      } else {
+        setResult('Not quite. Try again.', 'bad', alts.join(' / '));
+      }
+    };
+
+    rec.onerror = (e) => {
+      const msgs = {
+        'not-allowed': 'The microphone is blocked. Tap the icon to the left of the web address, then Permissions, and allow the microphone.',
+        'service-not-allowed': 'The microphone is blocked. Tap the icon to the left of the web address, then Permissions, and allow the microphone.',
+        'network': 'Voice answers need internet. Check Wi-Fi or mobile data and try again.',
+        'no-speech': 'Didn’t hear anything. Tap the button and speak a little louder.',
+        'audio-capture': 'Couldn’t find a microphone on this device.',
+        'aborted': 'Stopped listening.'
+      };
+      setResult(msgs[e.error] || ('Something went wrong (' + e.error + '). Try again.'), 'bad');
+    };
+
+    micBtn.addEventListener('click', () => {
+      if (listening) { rec.stop(); return; }
+      try { rec.start(); } catch (err) { setResult('Try tapping again in a second.', 'bad'); }
+    });
+  }
+
+  showFlag();
+</script>
+</body>
+</html>
