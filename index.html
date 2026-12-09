@@ -4,163 +4,184 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
-<title>Flags – mic test</title>
-<style>
-  :root { --ink:#1d1d1f; --muted:#6e6e73; --line:#e3e3e8; --ok:#1a7f37; --bad:#c62828; --accent:#2f6fde; --bg:#ffffff; --soft:#f5f5f7; }
-  @media (prefers-color-scheme: dark) {
-    :root { --ink:#f2f2f4; --muted:#a1a1a6; --line:#333338; --ok:#4cc26b; --bad:#ff6b6b; --accent:#5b8ff0; --bg:#121214; --soft:#1e1e22; }
-  }
-  * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
-  main { max-width:480px; margin:0 auto; padding:24px 20px 40px; }
-  h1 { font-size:20px; font-weight:600; margin:0 0 4px; }
-  .sub { color:var(--muted); font-size:14px; margin:0 0 24px; line-height:1.5; }
-  .flag { width:100%; aspect-ratio:4/3; border-radius:12px; border:1px solid var(--line); overflow:hidden; background:var(--soft); }
-  .flag img { width:100%; height:100%; object-fit:cover; display:block; }
-  .count { color:var(--muted); font-size:13px; margin:12px 0 20px; text-align:center; }
-  button { font:inherit; border:none; border-radius:14px; cursor:pointer; }
-  #mic { width:100%; min-height:64px; background:var(--accent); color:#fff; font-size:18px; font-weight:600; display:flex; align-items:center; justify-content:center; gap:10px; }
-  #mic.listening { background:var(--bad); }
-  #next { width:100%; min-height:48px; margin-top:10px; background:var(--soft); color:var(--ink); font-size:16px; }
-  .result { min-height:72px; margin-top:20px; padding:14px 16px; border-radius:12px; background:var(--soft); font-size:16px; line-height:1.5; }
-  .result.ok { color:var(--ok); }
-  .result.bad { color:var(--bad); }
-  .heard { color:var(--muted); font-size:13px; margin-top:6px; }
-  .note { color:var(--muted); font-size:13px; line-height:1.5; margin-top:28px; }
-</style>
+<title>Flags</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
-  <h1>Mic test</h1>
-  <p class="sub">Tap the button and say the country out loud. This page only checks that voice answers work on this phone.</p>
 
-  <div class="flag"><img id="flagImg" alt="Flag"></div>
-  <div class="count" id="count"></div>
+  <!-- Loading -->
+  <section id="loading"><p class="muted" style="text-align:center;margin-top:40vh">Loading…</p></section>
 
-  <button id="mic" type="button">
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
-    <span id="micLabel">Tap and say the country</span>
-  </button>
-  <button id="next" type="button">Next flag</button>
+  <!-- First time -->
+  <section id="welcome" hidden>
+    <h1 style="margin-top:24px">Welcome</h1>
+    <p class="muted">Let’s start with a quick round of 24 flags to find the ones you already know. Say, type or tap your answer. If you don’t know one, tap “Don’t know”.</p>
+    <div class="flagbox" style="margin:22px 0"><img src="flags/kw.svg" alt=""></div>
+    <button class="btn btn-main" id="startPlacement" type="button">Start</button>
+    <p class="small muted" style="text-align:center;margin-top:12px">Voice answers need Wi-Fi or mobile data.</p>
+  </section>
 
-  <div class="result" id="result">Waiting for your answer…</div>
+  <!-- Home -->
+  <section id="home" hidden>
+    <div class="topbar">
+      <h1>Flags</h1>
+      <span class="pill" id="levelPill"></span>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="num" id="knownNum">0</div><div class="lbl" id="knownLbl">flags known</div><div class="bar"><div id="knownBar"></div></div></div>
+      <div class="stat"><div class="num" id="pointsNum">0</div><div class="lbl" id="pointsLbl">points</div><div class="bar"><div id="levelBar" style="background:var(--accent)"></div></div></div>
+    </div>
+    <svg class="worldmap" id="worldmap" viewBox="0 0 640 330" role="img" aria-label="World map of flags you know"></svg>
+    <div class="legend"><span style="--dot:var(--known)">Known</span><span style="--dot:var(--learn)">Learning</span><span style="--dot:var(--unseen)">Not seen yet</span></div>
 
-  <p class="note">The first time, Chrome will ask to use the microphone. Tap Allow. Voice answers need Wi-Fi or mobile data.</p>
+    <h2>What would you like to practise?</h2>
+    <div class="sets" id="sets"></div>
+
+    <h2>Answers</h2>
+    <button class="toggle" id="quietToggle" type="button">
+      <span><span style="font-weight:500">Quiet mode</span><br><span class="small muted">Tap from 4 choices instead of speaking or typing</span></span>
+      <span class="switch"></span>
+    </button>
+
+    <div class="footer-links">
+      <button class="link" id="openBrowse" type="button">All flags</button>
+      <button class="link" id="openSettings" type="button">Backup</button>
+    </div>
+  </section>
+
+  <!-- Quiz -->
+  <section id="quiz" hidden>
+    <div class="topbar">
+      <button class="done-btn" id="quitQuiz" type="button">Done</button>
+      <button class="lastchip" id="lastChip" type="button" hidden></button>
+      <button class="icon-btn" id="quietQuick" type="button" aria-label="Quiet mode">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>
+      </button>
+    </div>
+    <div class="small muted" id="quizProgress" style="text-align:center;margin-bottom:8px"></div>
+
+    <!-- Normal question -->
+    <div id="qNormal">
+      <div class="flagbox"><img id="qFlag" alt="Which country is this?"></div>
+      <div class="prompt" id="qPrompt">Which country is this?</div>
+
+      <div id="qTyped">
+        <form class="answer-row" id="answerForm" autocomplete="off">
+          <input id="answerInput" type="text" placeholder="Type, or tap the mic" enterkeyhint="go" autocapitalize="words" spellcheck="false">
+          <button class="mic" id="micBtn" type="button" aria-label="Answer out loud">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+          </button>
+        </form>
+      </div>
+      <div class="choices" id="qChoices" hidden></div>
+
+      <div class="feedback" id="qFeedback"></div>
+      <div class="heard" id="qHeard"></div>
+      <div class="hint" id="qHint" hidden></div>
+      <div class="q-actions">
+        <button id="hintBtn" type="button">Hint</button>
+        <button id="dontKnowBtn" type="button">Don’t know</button>
+      </div>
+    </div>
+
+    <!-- Spot the fake -->
+    <div id="qFake" hidden>
+      <div class="prompt" style="margin-top:0"><strong style="color:var(--ink)">Spot the real flag</strong><br><span id="fakeName"></span></div>
+      <div class="fakes" id="fakeChoices"></div>
+      <div class="feedback" id="fakeFeedback"></div>
+      <button class="btn btn-main" id="fakeNext" type="button" hidden>Next flag</button>
+    </div>
+  </section>
+
+  <!-- Answer card -->
+  <section id="card" hidden>
+    <div class="topbar">
+      <button class="back" id="cardBack" type="button" hidden>‹ Back</button>
+      <span></span>
+      <span class="pill" id="cardStatus"></span>
+    </div>
+    <img class="card-flag" id="cardFlag" alt="">
+    <div class="card-name" id="cardName"></div>
+    <div class="card-sub" id="cardSub"></div>
+
+    <div class="block mixup" id="cardMixup" hidden></div>
+
+    <div class="block trick" id="cardTrickBlock">
+      <h3 id="cardTrickTitle">Memory trick</h3>
+      <p id="cardTrick"></p>
+      <div class="edit-trick" id="editTrick" hidden>
+        <textarea id="trickInput" placeholder="Write your own trick"></textarea>
+        <div class="row-btns">
+          <button class="btn btn-soft" id="trickCancel" type="button">Cancel</button>
+          <button class="btn btn-main" id="trickSave" type="button">Save</button>
+        </div>
+      </div>
+      <button class="link small" id="trickEditBtn" type="button" style="margin-top:6px">Write my own trick</button>
+    </div>
+
+    <div class="block" id="cardMeaningBlock">
+      <h3>What’s on the flag</h3>
+      <p id="cardMeaning"></p>
+    </div>
+
+    <div class="block" id="cardLookBlock" hidden>
+      <h3>Don’t mix it up with</h3>
+      <div class="minis" id="cardLookMinis"></div>
+      <p id="cardLookTip"></p>
+    </div>
+
+    <div class="block">
+      <h3>Where it is</h3>
+      <svg class="mapbox" id="cardMap" viewBox="0 0 400 300" role="img"></svg>
+      <p class="small" id="cardNeighbours" style="margin-top:8px"></p>
+    </div>
+
+    <div class="next-sticky">
+      <button class="btn btn-main" id="cardNext" type="button">Next flag</button>
+    </div>
+  </section>
+
+  <!-- Summary -->
+  <section id="summary" hidden>
+    <div class="big-num" id="sumNum"></div>
+    <p style="text-align:center;font-size:18px;font-weight:500" id="sumTitle"></p>
+    <p class="muted" style="text-align:center" id="sumText"></p>
+    <div style="margin-top:24px"><button class="btn btn-main" id="sumGo" type="button">Keep going</button></div>
+  </section>
+
+  <!-- Browse -->
+  <section id="browse" hidden>
+    <div class="topbar"><button class="back" id="browseBack" type="button">‹ Home</button><span class="pill" id="browseCount"></span></div>
+    <input class="search" id="browseSearch" type="search" placeholder="Search for a country">
+    <div class="list" id="browseList"></div>
+  </section>
+
+  <!-- Settings / backup -->
+  <section id="settings" hidden>
+    <div class="topbar"><button class="back" id="settingsBack" type="button">‹ Home</button></div>
+    <h1>Backup</h1>
+    <p class="muted">Your progress is saved on this phone. To keep a copy, tap Copy backup and paste it somewhere safe, like a note or an email to yourself.</p>
+    <button class="btn btn-main" id="copyBackup" type="button">Copy backup</button>
+    <h2>Restore</h2>
+    <p class="muted">Paste a backup here to bring your progress back.</p>
+    <textarea class="backup" id="restoreInput" placeholder="Paste backup here"></textarea>
+    <div class="row-btns"><button class="btn btn-soft" id="restoreBtn" type="button">Restore</button></div>
+    <p class="small" id="restoreMsg"></p>
+    <h2>Start over</h2>
+    <p class="muted">Clears all progress on this phone.</p>
+    <button class="btn btn-line" id="resetBtn" type="button" style="color:var(--bad)">Start over</button>
+  </section>
+
 </main>
+<div class="toast" id="toast" hidden></div>
 
-<script>
-  const FLAGS = [
-    { file: 'kw', name: 'Kuwait',  also: ['kuwait'] },
-    { file: 'ir', name: 'Iran',    also: ['iran', 'i ran'] },
-    { file: 'gd', name: 'Grenada', also: ['grenada', 'granada'] },
-    { file: 'td', name: 'Chad',    also: ['chad'] },
-    { file: 'ro', name: 'Romania', also: ['romania'] }
-  ];
-
-  let index = 0;
-  const img = document.getElementById('flagImg');
-  const count = document.getElementById('count');
-  const micBtn = document.getElementById('mic');
-  const micLabel = document.getElementById('micLabel');
-  const result = document.getElementById('result');
-
-  function showFlag() {
-    const f = FLAGS[index];
-    img.src = 'flags/' + f.file + '.svg';
-    count.textContent = 'Flag ' + (index + 1) + ' of ' + FLAGS.length;
-    setResult('Waiting for your answer…', '');
-  }
-
-  function setResult(text, kind, heard) {
-    result.className = 'result' + (kind ? ' ' + kind : '');
-    result.textContent = text;
-    if (heard) {
-      const h = document.createElement('div');
-      h.className = 'heard';
-      h.textContent = 'Heard: ' + heard;
-      result.appendChild(h);
-    }
-  }
-
-  function clean(s) {
-    return s.toLowerCase().replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim();
-  }
-
-  let advanceTimer = null;
-
-  function nextFlag() {
-    clearTimeout(advanceTimer);
-    index = (index + 1) % FLAGS.length;
-    showFlag();
-  }
-
-  function advanceSoon(ms) {
-    clearTimeout(advanceTimer);
-    advanceTimer = setTimeout(nextFlag, ms);
-  }
-
-  document.getElementById('next').addEventListener('click', nextFlag);
-
-  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let rec = null;
-  let listening = false;
-
-  if (!Recognition) {
-    micBtn.disabled = true;
-    micLabel.textContent = 'Voice not supported here';
-    setResult('This browser can’t do voice answers. Open the page in Chrome.', 'bad');
-  } else {
-    rec = new Recognition();
-    rec.lang = 'en-AU';
-    rec.interimResults = false;
-    rec.maxAlternatives = 5;
-    rec.continuous = false;
-
-    rec.onstart = () => {
-      listening = true;
-      micBtn.classList.add('listening');
-      micLabel.textContent = 'Listening… tap to stop';
-      setResult('Listening…', '');
-    };
-
-    rec.onend = () => {
-      listening = false;
-      micBtn.classList.remove('listening');
-      micLabel.textContent = 'Tap and say the country';
-    };
-
-    rec.onresult = (e) => {
-      const alts = Array.from(e.results[0]).map(a => clean(a.transcript));
-      const f = FLAGS[index];
-      const right = alts.some(a => f.also.some(name => a === name || a.split(' ').includes(name) || a.includes(name)));
-      if (right) {
-        setResult('Correct, it’s ' + f.name + '!', 'ok', alts[0]);
-        advanceSoon(1200);
-      } else {
-        setResult('Not quite. It’s ' + f.name + '.', 'bad', alts.join(' / '));
-        advanceSoon(2500);
-      }
-    };
-
-    rec.onerror = (e) => {
-      const msgs = {
-        'not-allowed': 'The microphone is blocked. Tap the icon to the left of the web address, then Permissions, and allow the microphone.',
-        'service-not-allowed': 'The microphone is blocked. Tap the icon to the left of the web address, then Permissions, and allow the microphone.',
-        'network': 'Voice answers need internet. Check Wi-Fi or mobile data and try again.',
-        'no-speech': 'Didn’t hear anything. Tap the button and speak a little louder.',
-        'audio-capture': 'Couldn’t find a microphone on this device.',
-        'aborted': 'Stopped listening.'
-      };
-      setResult(msgs[e.error] || ('Something went wrong (' + e.error + '). Try again.'), 'bad');
-    };
-
-    micBtn.addEventListener('click', () => {
-      if (listening) { rec.stop(); return; }
-      try { rec.start(); } catch (err) { setResult('Try tapping again in a second.', 'bad'); }
-    });
-  }
-
-  showFlag();
-</script>
+<script src="lib/d3-array.min.js"></script>
+<script src="lib/d3-geo.min.js"></script>
+<script src="lib/topojson-client.min.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,914 @@
+'use strict';
+
+/* ---------- Basics ---------- */
+
+const $ = (id) => document.getElementById(id);
+const STORE = 'flagsapp.v1';
+const REGIONS = [
+  ['AF', 'Africa'], ['ME', 'Middle East'], ['AS', 'Asia'], ['EU', 'Europe'],
+  ['NA', 'North and Central America'], ['CB', 'Caribbean'], ['SA', 'South America'], ['OC', 'Oceania']
+];
+const REGION_NAME = Object.fromEntries(REGIONS);
+const TYPE_LABEL = { c: '', p: 'Partly recognised', t: 'Territory', h: 'Part of the United Kingdom' };
+const REVIEW_GAPS = [3, 7, 14, 30, 60, 90, 120];
+const PLACEMENT_SIZE = 24;
+
+let FLAGS = [];
+let BY = {};
+let GROUPS = [];
+let GROUPS_OF = {};
+let NAMES = [];
+let WORLD = null;
+let FEAT_BY_M = {};
+let S = null;
+let Q = null;
+let screen = 'loading';
+let pendingReload = false;
+
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+
+function today() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function addDays(day, n) {
+  const [y, m, d] = day.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + n);
+  return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+}
+
+function show(id) {
+  for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== id;
+  screen = id;
+  window.scrollTo(0, 0);
+  if (id === 'home' && pendingReload) location.reload();
+}
+
+let toastTimer = null;
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2000);
+}
+
+/* ---------- Saved progress ---------- */
+
+function freshState() {
+  return { placed: false, points: 0, quiet: false, cards: {} };
+}
+function load() {
+  try {
+    const raw = localStorage.getItem(STORE);
+    S = raw ? Object.assign(freshState(), JSON.parse(raw)) : freshState();
+  } catch (e) {
+    S = freshState();
+  }
+}
+function save() {
+  try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { /* storage full or blocked */ }
+}
+function card(code) {
+  if (!S.cards[code]) S.cards[code] = { seen: 0, right: 0, wrong: 0, days: [], known: false, step: 0, due: null, last: null };
+  return S.cards[code];
+}
+function status(code) {
+  const k = S.cards[code];
+  if (!k || !k.seen) return 'new';
+  return k.known ? 'known' : 'learn';
+}
+function knownIn(codes) { return codes.filter((c) => status(c) === 'known').length; }
+
+function levelInfo(points) {
+  // Level 2 at 100 points, level 3 at 300, level 4 at 600, and so on.
+  let level = 1, need = 100, start = 0;
+  while (points >= start + need) { start += need; level++; need = level * 100; }
+  return { level, into: points - start, need };
+}
+function addPoints(n) {
+  const before = levelInfo(S.points).level;
+  S.points += n;
+  const after = levelInfo(S.points).level;
+  if (after > before) toast('Level ' + after + '!');
+}
+
+/* ---------- Answer matching ---------- */
+
+function norm(s) {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/&/g, ' and ').replace(/[’'`]/g, '').replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\bsaint\b/g, 'st').replace(/\s+/g, ' ').trim();
+}
+const FILLER = /^(?:(?:i think|i guess|maybe|its|it s|it is|is it|thats|that s|that is|the flag of|flag of|um|uh|er|erm|oh|okay|ok|the)\s+)+/;
+function clean(s) { return norm(s).replace(FILLER, '').replace(/\s+(?:maybe|i think)$/, '').trim(); }
+
+// Names that fairly belong to more than one flag.
+const SHARED = { 'congo': ['cg', 'cd'], 'virgin islands': ['vg', 'vi'] };
+
+function buildNames() {
+  NAMES = [];
+  for (const f of FLAGS) {
+    for (const nm of [f.n, ...(f.a || []), ...(f.v || [])]) NAMES.push({ code: f.c, name: clean(nm) });
+  }
+  for (const [nm, codes] of Object.entries(SHARED)) for (const c of codes) NAMES.push({ code: c, name: nm });
+}
+
+function lev(a, b) {
+  if (a === b) return 0;
+  const m = a.length, n = b.length;
+  if (!m) return n; if (!n) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[n];
+}
+
+// Returns the flag codes an answer points to, or null.
+function matchAnswer(text) {
+  const t = clean(text || '');
+  if (!t) return null;
+  const exact = NAMES.filter((x) => x.name === t);
+  if (exact.length) return [...new Set(exact.map((x) => x.code))];
+  // A name said inside a longer sentence, like "I reckon Kuwait".
+  const padded = ' ' + t + ' ';
+  const inside = NAMES.filter((x) => x.name.length >= 4 && padded.includes(' ' + x.name + ' '));
+  if (inside.length) {
+    const longest = Math.max(...inside.map((x) => x.name.length));
+    return [...new Set(inside.filter((x) => x.name.length === longest).map((x) => x.code))];
+  }
+  // Close spellings. An exact name always wins first, so Niger never counts as Nigeria.
+  let best = Infinity, codes = [];
+  for (const x of NAMES) {
+    const L = x.name.length;
+    const limit = L <= 4 ? 0 : L <= 6 ? 1 : L <= 10 ? 2 : 3;
+    if (Math.abs(L - t.length) > limit) continue;
+    const d = lev(t, x.name);
+    if (d > limit) continue;
+    if (d < best) { best = d; codes = [x.code]; } else if (d === best) codes.push(x.code);
+  }
+  return codes.length ? [...new Set(codes)] : null;
+}
+
+function judge(texts, target) {
+  let guess = null;
+  for (const t of texts) {
+    const codes = matchAnswer(t);
+    if (codes && codes.includes(target)) return { right: true };
+    if (codes && !guess) guess = codes[0];
+  }
+  return { right: false, guess };
+}
+
+/* ---------- Practice sets ---------- */
+
+function setCodes(key) {
+  if (key === 'mix') return FLAGS.map((f) => f.c);
+  if (key === 'miss') {
+    return FLAGS.filter((f) => S.cards[f.c] && S.cards[f.c].wrong > 0 && !S.cards[f.c].known)
+      .sort((a, b) => S.cards[b.c].wrong - S.cards[a.c].wrong).map((f) => f.c);
+  }
+  if (key === 'look') return [...new Set(GROUPS.flatMap((g) => g.ids))].filter((c) => BY[c]);
+  if (key === 'terr') return FLAGS.filter((f) => f.t === 't' || f.t === 'h').map((f) => f.c);
+  return FLAGS.filter((f) => f.r === key && (f.t === 'c' || f.t === 'p')).map((f) => f.c);
+}
+function setLabel(key) {
+  return { mix: 'Mix for me', miss: 'Ones I keep missing', look: 'Look-alikes', terr: 'Territories and UK nations' }[key] || REGION_NAME[key];
+}
+
+/* ---------- Home ---------- */
+
+function renderHome() {
+  const all = FLAGS.map((f) => f.c);
+  const known = knownIn(all);
+  $('knownNum').textContent = known;
+  $('knownLbl').textContent = 'of ' + all.length + ' flags known';
+  $('knownBar').style.width = Math.round((known / all.length) * 100) + '%';
+  const li = levelInfo(S.points);
+  $('pointsNum').textContent = S.points;
+  $('pointsLbl').textContent = 'points · ' + (li.need - li.into) + ' to level ' + (li.level + 1);
+  $('levelBar').style.width = Math.round((li.into / li.need) * 100) + '%';
+  $('levelPill').textContent = 'Level ' + li.level;
+
+  const sets = $('sets');
+  sets.innerHTML = '';
+  const keys = ['mix'];
+  if (setCodes('miss').length) keys.push('miss');
+  keys.push('look', ...REGIONS.map((r) => r[0]), 'terr');
+  for (const key of keys) {
+    const codes = setCodes(key);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'set' + (key === 'mix' ? ' main' : '');
+    const nm = document.createElement('span'); nm.className = 'name'; nm.textContent = setLabel(key);
+    const ct = document.createElement('span'); ct.className = 'count';
+    ct.textContent = key === 'miss' ? codes.length + ' to work on' : knownIn(codes) + ' of ' + codes.length;
+    b.append(nm, ct);
+    b.addEventListener('click', () => startPractice(key));
+    sets.append(b);
+  }
+  $('quietToggle').classList.toggle('on', !!S.quiet);
+  drawWorld();
+  show('home');
+}
+
+/* ---------- Maps ---------- */
+
+const MAP_COL = { known: '#2e9e5b', learn: '#e0a43a', new: '#dedee4' };
+
+function featureKey(f) { return f.id || f.properties.name; }
+
+function drawWorld() {
+  const svg = $('worldmap');
+  if (!WORLD) return;
+  const W = 640, H = 330;
+  const feats = WORLD.features.filter((f) => featureKey(f) !== '010');
+  const proj = d3.geoEqualEarth().fitExtent([[6, 6], [W - 6, H - 6]], { type: 'FeatureCollection', features: feats });
+  const path = d3.geoPath(proj);
+  const owner = {};
+  for (const f of FLAGS) if (f.m && !f.pt) owner[f.m] = f.c;
+  let out = '';
+  for (const ft of feats) {
+    const code = owner[featureKey(ft)];
+    const fill = code ? MAP_COL[status(code)] : '#ececf0';
+    out += '<path d="' + path(ft) + '" fill="' + fill + '" stroke="#fff" stroke-width="0.4"/>';
+  }
+  // Small places get a dot once they've been seen, so they don't vanish.
+  for (const f of FLAGS) {
+    const st = status(f.c);
+    if (st === 'new') continue;
+    const tiny = f.pt || (f.bb && Math.abs(f.bb[2] - f.bb[0]) < 2.5 && Math.abs(f.bb[3] - f.bb[1]) < 2.5);
+    if (!tiny) continue;
+    const p = proj(f.ctr);
+    if (p) out += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3" fill="' + MAP_COL[st] + '" stroke="#fff" stroke-width="1"/>';
+  }
+  svg.innerHTML = out;
+}
+
+function drawCardMap(code) {
+  const f = BY[code];
+  const svg = $('cardMap');
+  if (!WORLD) { svg.innerHTML = ''; return; }
+  const W = 400, H = 300;
+  const [lon, lat] = f.ctr;
+  let span = 0;
+  if (f.bb) {
+    const [w, s, e, n] = f.bb;
+    const lonSpan = e >= w ? e - w : e + 360 - w;
+    span = Math.max(n - s, lonSpan * Math.cos((lat * Math.PI) / 180));
+  }
+  // Islands far from anything get zoomed out so there's land in view.
+  const lonely = (f.pt || span < 1.5) && !(f.nb && f.nb.length) && f.t !== 'h';
+  const view = Math.min(150, Math.max(lonely ? 75 : 14, span * 2.6));
+  const half = Math.min((view / 2) * (Math.PI / 180), 1.45);
+  const proj = d3.geoOrthographic().rotate([-lon, -lat]).scale((W * 0.5) / Math.sin(half)).translate([W / 2, H / 2]).clipAngle(90);
+  const path = d3.geoPath(proj);
+  const nb = new Set(f.nb || []);
+  const nbM = new Set();
+  for (const c of nb) if (BY[c] && BY[c].m && !BY[c].pt) nbM.add(BY[c].m);
+  let out = '<path d="' + path({ type: 'Sphere' }) + '" fill="#d6e6f5"/>';
+  for (const ft of WORLD.features) {
+    const key = featureKey(ft);
+    const d = path(ft);
+    if (!d) continue;
+    let fill = '#f3f0e8';
+    if (key === f.m && !f.pt) fill = '#e8643c';
+    else if (key === f.m && f.pt) fill = '#f6d2bf';
+    else if (nbM.has(key)) fill = '#f6d2bf';
+    out += '<path d="' + d + '" fill="' + fill + '" stroke="#b9b2a3" stroke-width="0.5"/>';
+  }
+  const small = f.pt || span < 1.5;
+  if (small) {
+    const p = proj(f.ctr);
+    if (p) {
+      out += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="13" fill="none" stroke="#e8643c" stroke-width="2.5"/>';
+      out += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="5" fill="#e8643c" stroke="#fff" stroke-width="1.5"/>';
+    }
+  }
+  svg.innerHTML = out;
+  svg.setAttribute('aria-label', 'Map showing where ' + f.n + ' is');
+}
+
+/* ---------- Spot the fake ---------- */
+
+const colourCtx = document.createElement('canvas').getContext('2d');
+function toHex(c) {
+  colourCtx.fillStyle = '#010203';
+  colourCtx.fillStyle = c;
+  const v = colourCtx.fillStyle;
+  if (v === '#010203' && c.toLowerCase() !== '#010203') return null;
+  return v.startsWith('#') ? v : null;
+}
+const TOKEN = /((?:fill|stop-color|stroke)\s*(?:=\s*"|:\s*))(#[0-9a-fA-F]{3,8}\b|[a-zA-Z]+)/g;
+
+function hexToRgb(h) { return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); }
+function rgbToHex(r, g, b) { return '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join(''); }
+function colourGap(a, b) { const x = hexToRgb(a), y = hexToRgb(b); return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]); }
+function hueTurn(hex, deg) {
+  let [r, g, b] = hexToRgb(hex).map((v) => v / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  let h = 0, s = 0;
+  const l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h *= 60;
+  }
+  if (s < 0.2) return null;
+  h = (h + deg) % 360;
+  const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = l - c / 2;
+  const [r1, g1, b1] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return rgbToHex((r1 + m) * 255, (g1 + m) * 255, (b1 + m) * 255);
+}
+function recolour(svg, mapping) {
+  return svg.replace(TOKEN, (all, pre, tok) => {
+    const h = toHex(tok);
+    return h && mapping[h] ? pre + mapping[h] : all;
+  });
+}
+const svgCache = {};
+async function svgText(code) {
+  if (!svgCache[code]) svgCache[code] = await (await fetch('flags/' + code + '.svg')).text();
+  return svgCache[code];
+}
+const asDataUri = (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+
+async function makeFakes(code) {
+  const svg = await svgText(code);
+  const found = new Set();
+  svg.replace(TOKEN, (all, pre, tok) => { const h = toHex(tok); if (h) found.add(h); return all; });
+  const cols = [...found];
+  const pairs = [];
+  for (let i = 0; i < cols.length; i++) for (let j = i + 1; j < cols.length; j++) if (colourGap(cols[i], cols[j]) > 90) pairs.push([cols[i], cols[j]]);
+  shuffle(pairs);
+  const fakes = [];
+  for (const [a, b] of pairs.slice(0, 2)) fakes.push(recolour(svg, { [a]: b, [b]: a }));
+  for (const c of shuffle(cols.slice())) {
+    if (fakes.length >= 2) break;
+    const turned = hueTurn(c, 150);
+    if (turned) fakes.push(recolour(svg, { [c]: turned }));
+  }
+  if (fakes.length < 2) return null;
+  return { real: asDataUri(svg), fakes: fakes.slice(0, 2).map(asDataUri) };
+}
+
+/* ---------- Quiz ---------- */
+
+function startPlacement() {
+  const countries = FLAGS.filter((f) => f.t === 'c');
+  const byFame = (n) => shuffle(countries.filter((f) => f.f === n).map((f) => f.c));
+  const list = [...byFame(1).slice(0, 8), ...byFame(2).slice(0, 10), ...byFame(3).slice(0, 6)];
+  Q = newSession('placement', list, 'Quick start');
+  Q.placement = list;
+  Q.placementRight = 0;
+  nextQuestion();
+}
+
+function startPractice(key) {
+  const codes = setCodes(key);
+  if (!codes.length) { toast('Nothing here yet'); return; }
+  Q = newSession('practice', codes, setLabel(key));
+  Q.key = key;
+  nextQuestion();
+}
+
+function newSession(mode, codes, label) {
+  return { mode, set: codes, label, counter: 0, retries: [], done: new Set(), current: null, last: null, attempt: 1, hinted: false, busy: false, firstGuess: null };
+}
+
+function pickNext() {
+  Q.counter++;
+  const lastCode = Q.current;
+  if (Q.mode === 'placement') {
+    const code = Q.placement[Q.counter - 1];
+    return code ? { code } : null;
+  }
+  const ri = Q.retries.findIndex((r) => r.at <= Q.counter && r.code !== lastCode);
+  if (ri >= 0) return { code: Q.retries.splice(ri, 1)[0].code };
+
+  if (Q.counter % 7 === 0) {
+    const cand = Q.set.filter((c) => BY[c].fake && S.cards[c] && S.cards[c].seen && c !== lastCode);
+    if (cand.length) return { code: pick(cand), fake: true };
+  }
+
+  const t = today();
+  const avail = Q.set.filter((c) => c !== lastCode && !Q.done.has(c));
+  const due = avail.filter((c) => S.cards[c] && S.cards[c].seen && S.cards[c].due && S.cards[c].due <= t)
+    .sort((a, b) => (S.cards[a].due < S.cards[b].due ? -1 : 1));
+  if (due.length) return { code: pick(due.slice(0, 3)) };
+
+  const fresh = avail.filter((c) => !S.cards[c] || !S.cards[c].seen);
+  if (fresh.length) {
+    const easiest = Math.min(...fresh.map((c) => BY[c].f));
+    return { code: pick(fresh.filter((c) => BY[c].f === easiest)) };
+  }
+
+  let rest = avail.length ? avail : Q.set.filter((c) => c !== lastCode);
+  if (!avail.length) Q.done.clear();
+  if (!rest.length) rest = Q.set;
+  const order = (c) => (status(c) === 'known' ? 1 : 0);
+  rest = rest.slice().sort((a, b) => order(a) - order(b) || ((S.cards[a] && S.cards[a].last) || '') .localeCompare((S.cards[b] && S.cards[b].last) || ''));
+  return { code: rest[0] };
+}
+
+function nextQuestion() {
+  if (Q.current && !Q.wasFake) Q.last = Q.current;
+  const item = pickNext();
+  if (!item) { finishPlacement(); return; }
+  if (item.fake) { showFake(item.code); return; }
+  showQuestion(item.code);
+}
+
+function quizHeader() {
+  if (Q.mode === 'placement') $('quizProgress').textContent = 'Quick start · flag ' + Q.counter + ' of ' + Q.placement.length;
+  else $('quizProgress').textContent = Q.label + ' · ' + knownIn(Q.set) + ' of ' + Q.set.length + ' known';
+  const chip = $('lastChip');
+  if (Q.last && Q.mode === 'practice') { chip.hidden = false; chip.textContent = '‹ ' + BY[Q.last].n; } else chip.hidden = true;
+  $('quietQuick').classList.toggle('on', !!S.quiet);
+}
+
+function showQuestion(code) {
+  Q.current = code; Q.wasFake = false; Q.attempt = 1; Q.hinted = false; Q.busy = false; Q.firstGuess = null;
+  $('qNormal').hidden = false; $('qFake').hidden = true;
+  $('qFlag').src = 'flags/' + code + '.svg';
+  $('qFeedback').textContent = ''; $('qFeedback').className = 'feedback';
+  $('qHeard').textContent = '';
+  $('qHint').hidden = true;
+  $('answerInput').value = '';
+  $('hintBtn').hidden = Q.mode === 'placement' || !BY[code].h;
+  $('hintBtn').disabled = false;
+  $('qPrompt').textContent = BY[code].t === 't' ? 'Which territory is this?' : BY[code].t === 'h' ? 'Which UK nation is this?' : 'Which country is this?';
+  renderAnswerMode();
+  quizHeader();
+  show('quiz');
+}
+
+function renderAnswerMode() {
+  $('qTyped').hidden = !!S.quiet;
+  $('qChoices').hidden = !S.quiet;
+  if (S.quiet) renderChoices();
+}
+
+function renderChoices() {
+  const code = Q.current;
+  if (!Q.choices || Q.choicesFor !== code) {
+    const pool = [];
+    for (const g of GROUPS_OF[code] || []) for (const c of g.ids) if (c !== code && BY[c]) pool.push(c);
+    const sameRegion = shuffle(FLAGS.filter((f) => f.r === BY[code].r && f.c !== code).map((f) => f.c));
+    const others = shuffle(FLAGS.filter((f) => f.c !== code).map((f) => f.c));
+    const picks = [];
+    for (const c of [...shuffle(pool), ...sameRegion, ...others]) { if (!picks.includes(c)) picks.push(c); if (picks.length === 3) break; }
+    Q.choices = shuffle([code, ...picks]);
+    Q.choicesFor = code;
+    Q.wrongChoices = new Set();
+  }
+  const box = $('qChoices');
+  box.innerHTML = '';
+  for (const c of Q.choices) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'choice' + (Q.wrongChoices.has(c) ? ' wrong' : '');
+    b.disabled = Q.wrongChoices.has(c);
+    b.textContent = BY[c].n;
+    b.addEventListener('click', () => {
+      if (Q.busy) return;
+      if (c === Q.current) { b.classList.add('right'); onRight(); }
+      else { Q.wrongChoices.add(c); b.classList.add('wrong'); b.disabled = true; onWrong(c); }
+    });
+    box.append(b);
+  }
+}
+
+function submitAnswer(texts) {
+  if (Q.busy) return;
+  texts = texts.filter((t) => t && t.trim());
+  if (!texts.length) return;
+  const r = judge(texts, Q.current);
+  if (r.right) onRight(); else onWrong(r.guess);
+}
+
+function onRight() {
+  Q.busy = true;
+  const code = Q.current;
+  const f = BY[code];
+  if (Q.mode === 'placement') {
+    record(code, 'clean');
+    Q.placementRight++;
+    addPoints(10);
+    feedback('Correct, it’s ' + f.n + '!', 'ok');
+  } else {
+    const clean = Q.attempt === 1 && !Q.hinted;
+    const becameKnown = record(code, clean ? 'clean' : 'helped');
+    addPoints(clean ? 10 : 5);
+    if (!clean) queueRetry(code);
+    feedback('Correct, it’s ' + f.n + '!  +' + (clean ? 10 : 5), 'ok');
+    if (becameKnown) setTimeout(() => toast(f.n + ' is now known'), 300);
+  }
+  save();
+  Q.done.add(code);
+  setTimeout(nextQuestion, 1200);
+}
+
+function onWrong(guess) {
+  const code = Q.current;
+  if (Q.mode === 'placement') {
+    Q.busy = true;
+    feedback('It’s ' + BY[code].n, 'bad');
+    setTimeout(nextQuestion, 1600);
+    return;
+  }
+  if (Q.attempt === 1) {
+    Q.attempt = 2;
+    Q.firstGuess = guess;
+    feedback(guess ? 'Not ' + BY[guess].n + '. Have another go.' : 'Not quite. Have another go.', 'bad');
+    const inp = $('answerInput');
+    inp.select();
+    return;
+  }
+  missed(code, guess || Q.firstGuess);
+}
+
+function dontKnow() {
+  if (Q.busy) return;
+  if (Q.mode === 'placement') { onWrong(null); return; }
+  missed(Q.current, Q.firstGuess);
+}
+
+function missed(code, guess) {
+  Q.busy = true;
+  record(code, 'miss');
+  queueRetry(code);
+  save();
+  Q.done.add(code);
+  showCard(code, { guess: guess && guess !== code ? guess : null, from: 'quiz' });
+}
+
+function queueRetry(code) {
+  if (Q.set.length < 5) return;
+  Q.retries.push({ code, at: Q.counter + 3 + Math.floor(Math.random() * 3) });
+}
+
+function feedback(text, kind) {
+  const el = $('qFeedback');
+  el.textContent = text;
+  el.className = 'feedback ' + kind;
+}
+
+// Returns true when this answer made the flag "known".
+function record(code, kind) {
+  const k = card(code);
+  const t = today();
+  k.seen++;
+  k.last = t;
+  if (kind === 'clean') {
+    k.right++;
+    if (!k.days.includes(t)) k.days.push(t);
+    k.days = k.days.slice(-5);
+    const was = k.known;
+    if (k.days.length >= 2) k.known = true;
+    if (k.known) { k.step = was ? Math.min(k.step + 1, REVIEW_GAPS.length - 1) : 0; k.due = addDays(t, REVIEW_GAPS[k.step]); }
+    else k.due = addDays(t, 1);
+    return !was && k.known;
+  }
+  if (kind === 'helped') { k.right++; k.due = addDays(t, 1); return false; }
+  k.wrong++;
+  k.due = addDays(t, 1);
+  if (k.known) { k.known = false; k.days = k.days.slice(-1); k.step = 0; }
+  return false;
+}
+
+function useHint() {
+  if (Q.busy || Q.hinted) return;
+  Q.hinted = true;
+  const f = BY[Q.current];
+  $('qHint').textContent = f.h + ' It starts with “' + f.n[0] + '”.';
+  $('qHint').hidden = false;
+  $('hintBtn').disabled = true;
+}
+
+function finishPlacement() {
+  S.placed = true;
+  save();
+  const n = Q.placementRight;
+  $('sumNum').textContent = n + ' / ' + Q.placement.length;
+  $('sumTitle').textContent = n >= 18 ? 'Great start!' : n >= 10 ? 'Nice start!' : 'Good start!';
+  $('sumText').textContent = n
+    ? 'Each one you knew needs one more right answer on another day to count as known.'
+    : 'Every flag from here is a new one to learn. They’ll start with the easier ones.';
+  $('sumGo').textContent = 'Start practising';
+  show('summary');
+}
+
+/* Spot the fake */
+
+async function showFake(code) {
+  Q.current = code; Q.wasFake = true; Q.busy = false;
+  let set = null;
+  try { set = await makeFakes(code); } catch (e) { set = null; }
+  if (!set) { showQuestion(code); return; }
+  $('qNormal').hidden = true; $('qFake').hidden = false;
+  $('fakeName').textContent = 'Which one is the real ' + BY[code].n + '?';
+  $('fakeFeedback').textContent = ''; $('fakeFeedback').className = 'feedback';
+  $('fakeNext').hidden = true;
+  const opts = shuffle([{ src: set.real, real: true }, ...set.fakes.map((s) => ({ src: s, real: false }))]);
+  const box = $('fakeChoices');
+  box.innerHTML = '';
+  const buttons = [];
+  for (const o of opts) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'fakebtn';
+    const img = document.createElement('img'); img.src = o.src; img.alt = '';
+    b.append(img);
+    b.addEventListener('click', () => {
+      if (Q.busy) return;
+      Q.busy = true;
+      if (o.real) {
+        b.classList.add('right');
+        addPoints(5); save();
+        $('fakeFeedback').textContent = 'Yes! That’s the real one.  +5';
+        $('fakeFeedback').className = 'feedback ok';
+        setTimeout(nextQuestion, 1200);
+      } else {
+        b.classList.add('wrong');
+        buttons.forEach((x, i) => { if (opts[i].real) x.classList.add('right'); });
+        $('fakeFeedback').textContent = 'The real one has the green border.';
+        $('fakeFeedback').className = 'feedback bad';
+        $('fakeNext').hidden = false;
+      }
+    });
+    buttons.push(b);
+    box.append(b);
+  }
+  quizHeader();
+  show('quiz');
+}
+
+/* ---------- Voice ---------- */
+
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false;
+
+function setupVoice() {
+  const btn = $('micBtn');
+  if (!Recognition) { btn.hidden = true; $('answerInput').placeholder = 'Type the country'; return; }
+  rec = new Recognition();
+  rec.lang = 'en-AU';
+  rec.interimResults = false;
+  rec.maxAlternatives = 5;
+  rec.continuous = false;
+  rec.onstart = () => { listening = true; btn.classList.add('listening'); $('qHeard').textContent = 'Listening…'; };
+  rec.onend = () => { listening = false; btn.classList.remove('listening'); if ($('qHeard').textContent === 'Listening…') $('qHeard').textContent = ''; };
+  rec.onresult = (e) => {
+    const alts = Array.from(e.results[0]).map((a) => a.transcript);
+    $('qHeard').textContent = 'Heard: ' + alts[0];
+    $('answerInput').value = alts[0];
+    submitAnswer(alts);
+  };
+  rec.onerror = (e) => {
+    const msgs = {
+      'not-allowed': 'The microphone is blocked. Tap the icon left of the web address, then Permissions, and allow the microphone.',
+      'service-not-allowed': 'The microphone is blocked. Tap the icon left of the web address, then Permissions, and allow the microphone.',
+      'network': 'Voice answers need internet. You can type instead.',
+      'no-speech': 'Didn’t catch that. Tap the mic and try again.',
+      'audio-capture': 'Couldn’t find a microphone.'
+    };
+    $('qHeard').textContent = msgs[e.error] || '';
+  };
+  btn.addEventListener('click', () => {
+    if (Q && Q.busy) return;
+    if (listening) { rec.stop(); return; }
+    try { rec.start(); } catch (err) { /* already starting */ }
+  });
+}
+
+/* ---------- Answer card ---------- */
+
+let cardFrom = null;
+
+function miniFig(code, label) {
+  const fig = document.createElement('figure');
+  const img = document.createElement('img'); img.src = 'flags/' + code + '.svg'; img.alt = BY[code].n;
+  const cap = document.createElement('figcaption'); cap.textContent = label || BY[code].n;
+  fig.append(img, cap);
+  return fig;
+}
+
+function showCard(code, opts) {
+  opts = opts || {};
+  cardFrom = opts.from || 'browse';
+  const f = BY[code];
+  $('cardFlag').src = 'flags/' + code + '.svg';
+  $('cardFlag').alt = 'Flag of ' + f.n;
+  $('cardName').textContent = f.n;
+  $('cardSub').textContent = [TYPE_LABEL[f.t], REGION_NAME[f.r]].filter(Boolean).join(' · ');
+  const st = status(code);
+  $('cardStatus').textContent = st === 'known' ? 'Known' : st === 'learn' ? 'Learning' : 'New';
+
+  // Mix-up: the flag she said, next to the right one.
+  const mix = $('cardMixup');
+  const sharedGroup = opts.guess ? (GROUPS_OF[code] || []).find((g) => g.ids.includes(opts.guess)) : null;
+  if (opts.guess && BY[opts.guess]) {
+    mix.hidden = false;
+    mix.innerHTML = '';
+    const h = document.createElement('h3'); h.textContent = 'You said ' + BY[opts.guess].n;
+    const pair = document.createElement('div'); pair.className = 'pair';
+    pair.append(miniFig(opts.guess, BY[opts.guess].n), miniFig(code, f.n + ' (this one)'));
+    mix.append(h, pair);
+    if (sharedGroup) { const p = document.createElement('p'); p.textContent = sharedGroup.tip; mix.append(p); }
+  } else mix.hidden = true;
+
+  // Trick: her own one wins.
+  const own = S.cards[code] && S.cards[code].trick;
+  $('cardTrickTitle').textContent = own ? 'Your trick' : 'Memory trick';
+  $('cardTrick').textContent = own || f.k || 'No trick yet. Write your own below.';
+  $('editTrick').hidden = true;
+  $('trickEditBtn').hidden = false;
+  $('trickEditBtn').textContent = own ? 'Change my trick' : 'Write my own trick';
+
+  $('cardMeaningBlock').hidden = !f.s;
+  $('cardMeaning').textContent = f.s || '';
+
+  // Look-alikes, unless the mix-up box already showed the same tip.
+  const groups = (GROUPS_OF[code] || []).filter((g) => g !== sharedGroup);
+  if (groups.length) {
+    $('cardLookBlock').hidden = false;
+    const minis = $('cardLookMinis'); minis.innerHTML = '';
+    const seen = new Set([code]);
+    for (const g of groups) for (const c of g.ids) if (!seen.has(c) && BY[c]) { seen.add(c); minis.append(miniFig(c)); }
+    $('cardLookTip').textContent = groups.map((g) => g.tip).join(' ');
+  } else $('cardLookBlock').hidden = true;
+
+  drawCardMap(code);
+  const nb = (f.nb || []).filter((c) => BY[c]).map((c) => BY[c].n);
+  $('cardNeighbours').textContent = nb.length ? 'Borders ' + listJoin(nb) + '.' : (f.t === 'h' ? 'Part of the United Kingdom.' : 'No land borders with other countries.');
+
+  $('cardBack').hidden = cardFrom === 'quiz';
+  $('cardNext').textContent = cardFrom === 'quiz' ? 'Next flag' : cardFrom === 'peek' ? 'Back to the quiz' : 'Back to all flags';
+  $('cardNext').dataset.code = code;
+  show('card');
+}
+
+function listJoin(a) {
+  if (a.length <= 1) return a.join('');
+  return a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+}
+
+function leaveCard() {
+  if (cardFrom === 'quiz') nextQuestion();
+  else if (cardFrom === 'peek') show('quiz');
+  else openBrowse(true);
+}
+
+/* ---------- Browse ---------- */
+
+function openBrowse(keepSearch) {
+  if (!keepSearch) $('browseSearch').value = '';
+  renderBrowse();
+  show('browse');
+}
+function renderBrowse() {
+  const q = norm($('browseSearch').value || '');
+  const list = $('browseList');
+  list.innerHTML = '';
+  let count = 0;
+  for (const [r, rname] of REGIONS) {
+    const items = FLAGS.filter((f) => f.r === r && (!q || norm(f.n).includes(q) || (f.a || []).some((a) => norm(a).includes(q))))
+      .sort((a, b) => a.n.localeCompare(b.n));
+    if (!items.length) continue;
+    const h = document.createElement('div'); h.className = 'region-head'; h.textContent = rname;
+    list.append(h);
+    for (const f of items) {
+      count++;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'item';
+      const img = document.createElement('img'); img.src = 'flags/' + f.c + '.svg'; img.alt = ''; img.loading = 'lazy';
+      const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = f.n;
+      const dot = document.createElement('span'); dot.className = 'dot ' + status(f.c);
+      b.append(img, nm, dot);
+      b.addEventListener('click', () => showCard(f.c, { from: 'browse' }));
+      list.append(b);
+    }
+  }
+  $('browseCount').textContent = knownIn(FLAGS.map((f) => f.c)) + ' known';
+  if (!count) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'No flags match that.'; list.append(p); }
+}
+
+/* ---------- Backup ---------- */
+
+function copyBackup() {
+  const code = btoa(unescape(encodeURIComponent(JSON.stringify(S))));
+  const done = () => toast('Backup copied');
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, () => fallbackCopy(code));
+  else fallbackCopy(code);
+}
+function fallbackCopy(code) {
+  const box = $('restoreInput');
+  box.value = code; box.select();
+  try { document.execCommand('copy'); toast('Backup copied'); } catch (e) { toast('Select the text and copy it'); }
+}
+function restoreBackup() {
+  const msg = $('restoreMsg');
+  try {
+    const obj = JSON.parse(decodeURIComponent(escape(atob($('restoreInput').value.trim()))));
+    if (!obj || typeof obj.cards !== 'object') throw new Error('bad');
+    S = Object.assign(freshState(), obj);
+    save();
+    msg.textContent = 'Progress restored.';
+    msg.style.color = 'var(--ok)';
+  } catch (e) {
+    msg.textContent = 'That doesn’t look like a backup. Copy the whole thing and try again.';
+    msg.style.color = 'var(--bad)';
+  }
+}
+let resetArmed = false;
+function resetAll() {
+  const b = $('resetBtn');
+  if (!resetArmed) { resetArmed = true; b.textContent = 'Tap again to clear everything'; setTimeout(() => { resetArmed = false; b.textContent = 'Start over'; }, 4000); return; }
+  S = freshState(); save(); resetArmed = false; b.textContent = 'Start over';
+  show('welcome');
+}
+
+/* ---------- Wiring ---------- */
+
+function wire() {
+  $('startPlacement').addEventListener('click', startPlacement);
+  $('sumGo').addEventListener('click', renderHome);
+  $('quitQuiz').addEventListener('click', () => {
+    if (rec && listening) rec.stop();
+    if (Q && Q.mode === 'placement') { S.placed = true; save(); }
+    renderHome();
+  });
+  $('answerForm').addEventListener('submit', (e) => { e.preventDefault(); submitAnswer([$('answerInput').value]); });
+  $('hintBtn').addEventListener('click', useHint);
+  $('dontKnowBtn').addEventListener('click', dontKnow);
+  $('fakeNext').addEventListener('click', nextQuestion);
+  $('lastChip').addEventListener('click', () => { if (Q && Q.last && !Q.busy) showCard(Q.last, { from: 'peek' }); });
+  $('quietQuick').addEventListener('click', () => { S.quiet = !S.quiet; save(); $('quietQuick').classList.toggle('on', S.quiet); if (!$('qNormal').hidden) renderAnswerMode(); toast(S.quiet ? 'Quiet mode on' : 'Quiet mode off'); });
+  $('quietToggle').addEventListener('click', () => { S.quiet = !S.quiet; save(); $('quietToggle').classList.toggle('on', S.quiet); });
+  $('cardNext').addEventListener('click', leaveCard);
+  $('cardBack').addEventListener('click', leaveCard);
+  $('trickEditBtn').addEventListener('click', () => {
+    const code = $('cardNext').dataset.code;
+    $('trickInput').value = (S.cards[code] && S.cards[code].trick) || '';
+    $('editTrick').hidden = false; $('trickEditBtn').hidden = true; $('trickInput').focus();
+  });
+  $('trickCancel').addEventListener('click', () => { $('editTrick').hidden = true; $('trickEditBtn').hidden = false; });
+  $('trickSave').addEventListener('click', () => {
+    const code = $('cardNext').dataset.code;
+    const v = $('trickInput').value.trim();
+    const k = card(code);
+    if (v) k.trick = v; else delete k.trick;
+    save();
+    $('cardTrickTitle').textContent = v ? 'Your trick' : 'Memory trick';
+    $('cardTrick').textContent = v || BY[code].k || 'No trick yet. Write your own below.';
+    $('trickEditBtn').textContent = v ? 'Change my trick' : 'Write my own trick';
+    $('editTrick').hidden = true; $('trickEditBtn').hidden = false;
+    toast('Trick saved');
+  });
+  $('openBrowse').addEventListener('click', () => openBrowse(false));
+  $('browseBack').addEventListener('click', renderHome);
+  $('browseSearch').addEventListener('input', renderBrowse);
+  $('openSettings').addEventListener('click', () => { $('restoreMsg').textContent = ''; $('restoreInput').value = ''; show('settings'); });
+  $('settingsBack').addEventListener('click', renderHome);
+  $('copyBackup').addEventListener('click', copyBackup);
+  $('restoreBtn').addEventListener('click', restoreBackup);
+  $('resetBtn').addEventListener('click', resetAll);
+}
+
+/* ---------- Start ---------- */
+
+async function init() {
+  load();
+  wire();
+  setupVoice();
+  const data = await (await fetch('data/flags.json')).json();
+  FLAGS = data.flags;
+  BY = Object.fromEntries(FLAGS.map((f) => [f.c, f]));
+  GROUPS = data.lookalikes.filter((g) => g.ids.every((c) => BY[c]));
+  for (const g of GROUPS) for (const c of g.ids) (GROUPS_OF[c] = GROUPS_OF[c] || []).push(g);
+  buildNames();
+  try {
+    const topo = await (await fetch('data/world.json')).json();
+    WORLD = topojson.feature(topo, topo.objects.countries);
+    for (const ft of WORLD.features) FEAT_BY_M[featureKey(ft)] = ft;
+  } catch (e) { WORLD = null; }
+  if (S.placed) renderHome(); else show('welcome');
+}
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  let hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) { hadController = true; return; }
+    if (screen === 'home' || screen === 'welcome') location.reload(); else pendingReload = true;
+  });
+}
+
+init();
