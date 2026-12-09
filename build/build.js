@@ -18,7 +18,8 @@ const FLAG_SRC = path.join(NM, 'flag-icons/flags/4x3');
 const entries = require('./entries.js');
 const content = {};
 for (const f of fs.readdirSync(path.join(__dirname, 'content'))) {
-  if (f.endsWith('.js')) Object.assign(content, require(path.join(__dirname, 'content', f)));
+  if (!f.endsWith('.js')) continue;
+  for (const [code, obj] of Object.entries(require(path.join(__dirname, 'content', f)))) content[code] = Object.assign(content[code] || {}, obj);
 }
 const lookalikes = require('./lookalikes.js');
 

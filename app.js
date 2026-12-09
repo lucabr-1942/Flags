@@ -819,6 +819,81 @@ function setupVoice() {
   });
 }
 
+/* ---------- Saying names out loud ---------- */
+
+const TTS = 'speechSynthesis' in window ? window.speechSynthesis : null;
+let VOICES = [];
+function loadVoices() { if (TTS) VOICES = TTS.getVoices(); }
+if (TTS) { loadVoices(); TTS.addEventListener('voiceschanged', loadVoices); }
+
+// Some languages go by older codes on some phones.
+const LANG_ALT = { nb: ['no', 'nn'], he: ['iw'], fil: ['tl'], id: ['in'], 'de-CH': ['de'], 'fr-CA': ['fr'], 'es-MX': ['es-US', 'es-419', 'es'], 'es-ES': ['es'], 'pt-PT': ['pt'], 'pt-BR': ['pt'], 'zh-HK': ['yue'], 'zh-TW': ['zh'], 'zh-CN': ['cmn', 'zh'], 'en-AU': ['en-GB', 'en'] };
+function findVoice(lang) {
+  if (!VOICES.length) return null;
+  const norm = (l) => l.replace('_', '-').toLowerCase();
+  const tries = [lang, ...(LANG_ALT[lang] || [])];
+  for (const t of tries) {
+    const exact = VOICES.find((v) => norm(v.lang) === t.toLowerCase());
+    if (exact) return exact;
+  }
+  for (const t of tries) {
+    const base = t.toLowerCase().split('-')[0];
+    const loose = VOICES.find((v) => norm(v.lang).split('-')[0] === base);
+    if (loose) return loose;
+  }
+  return null;
+}
+// True when the phone can say this language. Before the voice list arrives, assume it can.
+function canSay(lang) { return !!TTS && (!VOICES.length || !!findVoice(lang)); }
+
+function speak(text, lang, btn) {
+  if (!TTS) return;
+  TTS.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  const v = findVoice(lang);
+  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = lang;
+  u.rate = 0.85;
+  if (btn) {
+    btn.classList.add('playing');
+    u.onend = u.onerror = () => btn.classList.remove('playing');
+  }
+  TTS.speak(u);
+}
+
+const SPEAKER = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+
+function sayRow(label, name, native, sound, speakText, lang, langName) {
+  const row = document.createElement('div'); row.className = 'say-row';
+  const text = document.createElement('div'); text.className = 'say-text';
+  const lab = document.createElement('div'); lab.className = 'say-label'; lab.textContent = label;
+  const nm = document.createElement('div'); nm.className = 'say-name'; nm.textContent = name;
+  if (native && native !== name) { const nat = document.createElement('span'); nat.className = 'say-native'; nat.textContent = native; nm.append(nat); }
+  text.append(lab, nm);
+  if (sound) { const s = document.createElement('div'); s.className = 'say-sound'; s.textContent = sound; text.append(s); }
+  if (canSay(lang)) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'speak';
+    b.setAttribute('aria-label', 'Hear ' + name);
+    b.innerHTML = SPEAKER;
+    b.addEventListener('click', () => speak(speakText, lang, b));
+    row.append(b);
+  } else if (TTS) {
+    const n = document.createElement('div'); n.className = 'say-novoice';
+    n.textContent = 'This phone doesn’t have ' + (/^[AEIOU]/.test(langName) ? 'an ' : 'a ') + langName + ' voice, so use the sound-out.';
+    text.append(n);
+  }
+  row.append(text);
+  return row;
+}
+
+function renderSay(f) {
+  const box = $('cardSayRows');
+  box.innerHTML = '';
+  box.append(sayRow('In English', f.n, null, f.p || null, f.say || f.n, 'en-AU', 'English'));
+  for (const [name, native, lang, sound, langName] of (f.L || [])) {
+    box.append(sayRow('Locals say · ' + langName, name, native, sound, native, lang, langName));
+  }
+}
+
 /* ---------- Answer card ---------- */
 
 let cardFrom = null;
@@ -841,6 +916,7 @@ function showCard(code, opts) {
   $('cardSub').textContent = [TYPE_LABEL[f.t], REGION_NAME[f.r]].filter(Boolean).join(' · ');
   const st = status(code);
   $('cardStatus').textContent = st === 'known' ? 'Known' : st === 'learn' ? 'Learning' : 'New';
+  renderSay(f);
 
   // Mix-up: the flag she said, next to the right one.
   const mix = $('cardMixup');
@@ -892,6 +968,7 @@ function listJoin(a) {
 }
 
 function leaveCard() {
+  if (TTS) TTS.cancel();
   if (cardFrom === 'quiz') nextQuestion();
   else if (cardFrom === 'peek') show('quiz');
   else openBrowse(true);
