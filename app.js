@@ -41,6 +41,7 @@ function addDays(day, n) {
 function show(id) {
   for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== id;
   screen = id;
+  clearFlash();
   window.scrollTo(0, 0);
   if (id === 'home' && pendingReload) location.reload();
 }
@@ -438,7 +439,8 @@ function showQuestion(code) {
   Q.current = code; Q.wasFake = false; Q.attempt = 1; Q.hinted = false; Q.busy = false; Q.firstGuess = null;
   $('qNormal').hidden = false; $('qFake').hidden = true;
   $('qFlag').src = 'flags/' + code + '.svg';
-  $('qFeedback').textContent = ''; $('qFeedback').className = 'feedback';
+  clearFeedback();
+  clearFlash();
   $('qHeard').textContent = '';
   $('qHint').hidden = true;
   $('answerInput').value = '';
@@ -502,13 +504,13 @@ function onRight() {
     record(code, 'clean');
     Q.placementRight++;
     addPoints(10);
-    feedback('Correct, it’s ' + f.n + '!', 'ok');
+    feedback('Correct! ' + f.n, 'ok', 10);
   } else {
     const clean = Q.attempt === 1 && !Q.hinted;
     const becameKnown = record(code, clean ? 'clean' : 'helped');
     addPoints(clean ? 10 : 5);
     if (!clean) queueRetry(code);
-    feedback('Correct, it’s ' + f.n + '!  +' + (clean ? 10 : 5), 'ok');
+    feedback('Correct! ' + f.n, 'ok', clean ? 10 : 5);
     if (becameKnown) setTimeout(() => toast(f.n + ' is now known'), 300);
   }
   save();
@@ -521,7 +523,7 @@ function onWrong(guess) {
   if (Q.mode === 'placement') {
     Q.busy = true;
     feedback('It’s ' + BY[code].n, 'bad');
-    setTimeout(nextQuestion, 1600);
+    setTimeout(nextQuestion, 1800);
     return;
   }
   if (Q.attempt === 1) {
@@ -555,11 +557,31 @@ function queueRetry(code) {
   Q.retries.push({ code, at: Q.counter + 3 + Math.floor(Math.random() * 3) });
 }
 
-function feedback(text, kind) {
-  const el = $('qFeedback');
-  el.textContent = text;
+const TICK = '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const CROSS = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
+// Big result banner, plus a coloured border round the whole screen.
+function feedback(text, kind, pts, el) {
+  el = el || $('qFeedback');
   el.className = 'feedback ' + kind;
+  el.innerHTML = kind === 'ok' ? TICK : CROSS;
+  const span = document.createElement('span');
+  span.textContent = text;
+  el.append(span);
+  if (pts) { const p = document.createElement('span'); p.className = 'pts'; p.textContent = '+' + pts; el.append(p); }
+  flash(kind);
 }
+function clearFeedback(el) { el = el || $('qFeedback'); el.className = 'feedback'; el.innerHTML = ''; }
+
+let flashTimer = null;
+function flash(kind) {
+  const f = $('flash');
+  f.className = 'flash ' + kind;
+  f.hidden = false;
+  clearTimeout(flashTimer);
+  if (kind === 'bad') flashTimer = setTimeout(clearFlash, 1300);
+}
+function clearFlash() { clearTimeout(flashTimer); const f = $('flash'); if (f) f.hidden = true; }
 
 // Returns true when this answer made the flag "known".
 function record(code, kind) {
@@ -615,7 +637,8 @@ async function showFake(code) {
   if (!set) { showQuestion(code); return; }
   $('qNormal').hidden = true; $('qFake').hidden = false;
   $('fakeName').textContent = 'Which one is the real ' + BY[code].n + '?';
-  $('fakeFeedback').textContent = ''; $('fakeFeedback').className = 'feedback';
+  clearFeedback($('fakeFeedback'));
+  clearFlash();
   $('fakeNext').hidden = true;
   const opts = shuffle([{ src: set.real, real: true }, ...set.fakes.map((s) => ({ src: s, real: false }))]);
   const box = $('fakeChoices');
@@ -633,14 +656,12 @@ async function showFake(code) {
       if (o.real) {
         b.classList.add('right');
         addPoints(5); save();
-        $('fakeFeedback').textContent = 'Yes! That’s the real one.  +5';
-        $('fakeFeedback').className = 'feedback ok';
+        feedback('Yes! That’s the real one', 'ok', 5, $('fakeFeedback'));
         setTimeout(nextQuestion, 1200);
       } else {
         b.classList.add('wrong');
         buttons.forEach((x, i) => { if (opts[i].real) x.classList.add('right'); });
-        $('fakeFeedback').textContent = 'The real one has the green border.';
-        $('fakeFeedback').className = 'feedback bad';
+        feedback('The real one has the green border', 'bad', 0, $('fakeFeedback'));
         $('fakeNext').hidden = false;
       }
     });

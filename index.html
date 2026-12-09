@@ -19,10 +19,10 @@
   <!-- First time -->
   <section id="welcome" hidden>
     <h1 style="margin-top:24px">Welcome</h1>
-    <p class="muted">Let’s start with a quick round of 24 flags to find the ones you already know. Say, type or tap your answer. If you don’t know one, tap “Don’t know”.</p>
+    <p class="muted" style="font-size:19px">Let’s start with a quick round of 24 flags to find the ones you already know. Say, type or tap your answer. If you don’t know one, tap “Don’t know”.</p>
     <div class="flagbox" style="margin:22px 0"><img src="flags/kw.svg" alt=""></div>
     <button class="btn btn-main" id="startPlacement" type="button">Start</button>
-    <p class="small muted" style="text-align:center;margin-top:12px">Voice answers need Wi-Fi or mobile data.</p>
+    <p class="small muted" style="text-align:center;margin-top:14px">Voice answers need Wi-Fi or mobile data.</p>
   </section>
 
   <!-- Home -->
@@ -43,7 +43,7 @@
 
     <h2>Answers</h2>
     <button class="toggle" id="quietToggle" type="button">
-      <span><span style="font-weight:500">Quiet mode</span><br><span class="small muted">Tap from 4 choices instead of speaking or typing</span></span>
+      <span><span class="t-title">Quiet mode</span><br><span class="small muted">Tap from 4 choices instead of speaking or typing</span></span>
       <span class="switch"></span>
     </button>
 
@@ -59,10 +59,10 @@
       <button class="done-btn" id="quitQuiz" type="button">Done</button>
       <button class="lastchip" id="lastChip" type="button" hidden></button>
       <button class="icon-btn" id="quietQuick" type="button" aria-label="Quiet mode">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>
       </button>
     </div>
-    <div class="small muted" id="quizProgress" style="text-align:center;margin-bottom:8px"></div>
+    <div class="progress-line" id="quizProgress"></div>
 
     <!-- Normal question -->
     <div id="qNormal">
@@ -73,7 +73,7 @@
         <form class="answer-row" id="answerForm" autocomplete="off">
           <input id="answerInput" type="text" placeholder="Type, or tap the mic" enterkeyhint="go" autocapitalize="words" spellcheck="false">
           <button class="mic" id="micBtn" type="button" aria-label="Answer out loud">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
           </button>
         </form>
       </div>
@@ -90,7 +90,7 @@
 
     <!-- Spot the fake -->
     <div id="qFake" hidden>
-      <div class="prompt" style="margin-top:0"><strong style="color:var(--ink)">Spot the real flag</strong><br><span id="fakeName"></span></div>
+      <div class="prompt" style="margin-top:0">Spot the real flag<br><span id="fakeName" style="font-weight:500;font-size:19px;color:var(--muted)"></span></div>
       <div class="fakes" id="fakeChoices"></div>
       <div class="feedback" id="fakeFeedback"></div>
       <button class="btn btn-main" id="fakeNext" type="button" hidden>Next flag</button>
@@ -120,7 +120,7 @@
           <button class="btn btn-main" id="trickSave" type="button">Save</button>
         </div>
       </div>
-      <button class="link small" id="trickEditBtn" type="button" style="margin-top:6px">Write my own trick</button>
+      <button class="trick-edit-btn" id="trickEditBtn" type="button">Write my own trick</button>
     </div>
 
     <div class="block" id="cardMeaningBlock">
@@ -148,8 +148,8 @@
   <!-- Summary -->
   <section id="summary" hidden>
     <div class="big-num" id="sumNum"></div>
-    <p style="text-align:center;font-size:18px;font-weight:500" id="sumTitle"></p>
-    <p class="muted" style="text-align:center" id="sumText"></p>
+    <p style="text-align:center;font-size:24px;font-weight:700" id="sumTitle"></p>
+    <p class="muted" style="text-align:center;font-size:19px" id="sumText"></p>
     <div style="margin-top:24px"><button class="btn btn-main" id="sumGo" type="button">Keep going</button></div>
   </section>
 
@@ -178,6 +178,7 @@
 
 </main>
 <div class="toast" id="toast" hidden></div>
+<div class="flash" id="flash" hidden></div>
 
 <script src="lib/d3-array.min.js"></script>
 <script src="lib/d3-geo.min.js"></script>
