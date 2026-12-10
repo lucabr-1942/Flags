@@ -906,6 +906,34 @@ let F = null;
 function geminiKey() { try { return (localStorage.getItem(KEY_STORE) || '').trim(); } catch (e) { return ''; } }
 const failure = (kind, msg) => Object.assign(new Error(msg || kind), { kind });
 
+// One request to one model. Returns { ok, status, msg, text, cut }.
+async function askModel(model, key, contents, signal) {
+  let res;
+  try {
+    res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      // Newer models think before answering and that thinking counts towards this limit,
+      // so it's set high enough that the answer itself never gets cut off.
+      body: JSON.stringify({ contents, generationConfig: { temperature: 1, maxOutputTokens: 8192 } })
+    });
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    throw failure('offline');
+  }
+  if (!res.ok) {
+    let msg = '';
+    try { msg = ((await res.json()).error || {}).message || ''; } catch (e) { /* ignore */ }
+    return { ok: false, status: res.status, msg };
+  }
+  const data = await res.json();
+  const cand = (data.candidates || [])[0] || {};
+  const parts = (cand.content || {}).parts || [];
+  const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join('').trim();
+  return { ok: true, text, cut: cand.finishReason === 'MAX_TOKENS' };
+}
+
 async function gemini(contents, signal) {
   const key = geminiKey();
   if (!key) throw failure('nokey');
@@ -915,30 +943,21 @@ async function gemini(contents, signal) {
   const order = saved ? [saved, ...MODELS.filter((m) => m !== saved)] : MODELS;
   let last = failure('other');
   for (const model of order) {
-    let res;
-    try {
-      res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
-        method: 'POST',
-        signal,
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({ contents, generationConfig: { temperature: 1, maxOutputTokens: 1024 } })
-      });
-    } catch (e) {
-      if (e.name === 'AbortError') throw e;
-      throw failure('offline');
+    const r = await askModel(model, key, contents, signal);
+    if (r.ok && r.text) {
+      try { localStorage.setItem(MODEL_STORE, model); } catch (e) { /* ignore */ }
+      let text = r.text;
+      // If the answer still stopped part way, ask once for the rest and join it on.
+      if (r.cut) {
+        const more = [...contents, { role: 'model', parts: [{ text }] }, { role: 'user', parts: [{ text: 'You were cut off. Carry on from exactly where you stopped, without repeating anything.' }] }];
+        const r2 = await askModel(model, key, more, signal).catch((e) => { if (e.name === 'AbortError') throw e; return null; });
+        if (r2 && r2.ok && r2.text) text = text + (/[\s-]$/.test(text) ? '' : ' ') + r2.text;
+      }
+      return tidy(text);
     }
-    if (res.ok) {
-      const data = await res.json();
-      const parts = ((((data.candidates || [])[0] || {}).content || {}).parts) || [];
-      const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join('').trim();
-      if (text) { try { localStorage.setItem(MODEL_STORE, model); } catch (e) { /* ignore */ } return tidy(text); }
-      last = failure('other');
-      continue;
-    }
-    let msg = '';
-    try { msg = ((await res.json()).error || {}).message || ''; } catch (e) { /* ignore */ }
-    if ((res.status === 400 && /api key/i.test(msg)) || res.status === 401 || res.status === 403) throw failure('badkey', msg);
-    last = failure(res.status === 429 ? 'limit' : 'other', msg);
+    if (r.ok) { last = failure('other'); continue; }
+    if ((r.status === 400 && /api key/i.test(r.msg)) || r.status === 401 || r.status === 403) throw failure('badkey', r.msg);
+    last = failure(r.status === 429 ? 'limit' : 'other', r.msg);
     // A model that's gone (404), busy (5xx) or over its free limit (429): try the next one.
   }
   throw last;
@@ -950,13 +969,16 @@ function factPrompt(f) {
   const seen = (S.facts && S.facts[f.c]) || [];
   let p = 'You are writing for a flag-learning app used by an adult in Australia. Give one surprising, true and well-established fact about ' + kind + ' ' + f.n + '. ' +
     'Pick something memorable, such as food, wildlife, traditions, history, geography, records, sport, language, inventions or everyday life. ' +
-    'Two sentences, under 45 words, in plain everyday English with Australian spelling. Start straight with the fact, with no heading or "Did you know". ' +
+    'State the fact, then explain it properly: the background, why it is the way it is, and what it means for the people who live there. ' +
+    'Write one paragraph of 4 to 6 sentences (about 90 to 130 words) in plain everyday English with Australian spelling. Start straight with the fact, with no heading, list or "Did you know". ' +
     'Leave out anything you are not sure is true.';
   if (seen.length) p += ' These facts were already given, so choose a different topic and do not repeat them: ' + seen.map((s) => '"' + s + '"').join('; ') + '.';
   return p;
 }
-const MORE_PROMPT = 'Tell me more about that fact. Go one level deeper with new details, such as why or how it came about, or a related surprising detail. ' +
-  'Two or three sentences, under 60 words, plain everyday English. Do not repeat anything already said.';
+const MORE_PROMPT = 'Tell me more about that. Go a level deeper and really explain it: the history behind it, the causes, how it works, ' +
+  'and any surprising connections or effects, with specific names, places, dates or numbers where you are sure of them. ' +
+  'Write one or two paragraphs (about 150 to 220 words) in plain everyday English with Australian spelling, with no headings or lists. ' +
+  'Do not repeat anything already said, and leave out anything you are not sure is true.';
 
 function rememberFact(code, text) {
   S.facts = S.facts || {};
@@ -1103,9 +1125,8 @@ function showCard(code, opts) {
   $('cardFlag').src = 'flags/' + code + '.svg';
   $('cardFlag').alt = 'Flag of ' + f.n;
   $('cardName').textContent = f.n;
-  $('cardSub').textContent = [TYPE_LABEL[f.t], REGION_NAME[f.r]].filter(Boolean).join(' · ');
   const st = status(code);
-  $('cardStatus').textContent = st === 'known' ? 'Known' : st === 'learn' ? 'Learning' : 'New';
+  $('cardSub').textContent = [TYPE_LABEL[f.t], REGION_NAME[f.r], st === 'known' ? 'Known' : st === 'learn' ? 'Learning' : 'New'].filter(Boolean).join(' · ');
   renderSay(f);
   renderFacts(code);
 
@@ -1148,6 +1169,8 @@ function showCard(code, opts) {
   $('cardNeighbours').textContent = nb.length ? 'Borders ' + listJoin(nb) + '.' : (f.t === 'h' ? 'Part of the United Kingdom.' : 'No land borders with other countries.');
 
   $('cardBack').hidden = cardFrom === 'quiz';
+  $('cardNextTop').hidden = cardFrom === 'browse';
+  $('cardNextTop').textContent = cardFrom === 'quiz' ? 'Next flag ›' : 'Back to quiz ›';
   $('cardNext').textContent = cardFrom === 'quiz' ? 'Next flag' : cardFrom === 'peek' ? 'Back to the quiz' : 'Back to all flags';
   $('cardNext').dataset.code = code;
   show('card');
@@ -1253,6 +1276,7 @@ function wire() {
   $('quietToggle').addEventListener('click', () => { S.quiet = !S.quiet; save(); $('quietToggle').classList.toggle('on', S.quiet); });
   $('cardNext').addEventListener('click', leaveCard);
   $('cardBack').addEventListener('click', leaveCard);
+  $('cardNextTop').addEventListener('click', leaveCard);
   $('trickEditBtn').addEventListener('click', () => {
     const code = $('cardNext').dataset.code;
     $('trickInput').value = (S.cards[code] && S.cards[code].trick) || '';

@@ -143,8 +143,9 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 .mapbox { width: 100%; aspect-ratio: 4 / 3; display: block; border-radius: 12px; background: #dbe8f6; margin-top: 4px; }
 .edit-trick textarea { width: 100%; min-height: 96px; border-radius: 12px; border: 2px solid var(--line); padding: 12px 14px; font: inherit; font-size: 19px; margin-top: 8px; }
 .trick-edit-btn { margin-top: 10px; min-height: 48px; padding: 0 16px; border-radius: 12px; background: #fff; color: var(--accent); font-weight: 600; font-size: 17px; }
-.next-sticky { position: sticky; bottom: 0; margin-top: 14px; padding: 12px 0 14px; background: linear-gradient(rgba(255,255,255,0), var(--bg) 35%); }
-.next-sticky .btn { min-height: 68px; font-size: 22px; }
+.next-bottom { margin-top: 18px; }
+.next-bottom .btn { min-height: 68px; font-size: 22px; }
+.top-next { background: var(--accent); color: #fff; border-radius: 999px; padding: 11px 18px; font-weight: 700; font-size: 17px; white-space: nowrap; }
 
 /* How to say it */
 .say-row { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); }
